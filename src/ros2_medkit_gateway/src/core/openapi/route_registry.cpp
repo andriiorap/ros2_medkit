@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <exception>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -29,6 +30,7 @@
 
 #include "ros2_medkit_gateway/core/http/byte_ranges.hpp"
 #include "ros2_medkit_gateway/core/http/error_codes.hpp"
+#include "ros2_medkit_gateway/core/logging.hpp"
 #include "ros2_medkit_gateway/http/detail/forward_response_scope.hpp"
 #include "ros2_medkit_gateway/http/detail/primitives.hpp"
 #include "ros2_medkit_gateway/http/detail/status_recorder.hpp"
@@ -626,9 +628,18 @@ RouteEntry & RouteRegistry::sse(const std::string & openapi_path,
             sink.done();
             return false;
           }
-          const bool keep_going = write_checked(sink, still_authorized, [&stream](httplib::DataSink & checked) {
-            return stream->next_event(checked);
-          });
+          // cpp-httplib catches what a handler throws, but not what a content provider throws: the exception would
+          // leave the worker thread and end the process.
+          bool keep_going = false;
+          try {
+            keep_going = write_checked(sink, still_authorized, [&stream](httplib::DataSink & checked) {
+              return stream->next_event(checked);
+            });
+          } catch (const std::exception & e) {
+            MEDKIT_LOG_WARN(log::Logger("sse_stream"), "Event stream closed: %s", e.what());
+          } catch (...) {
+            MEDKIT_LOG_WARN(log::Logger("sse_stream"), "Event stream closed: unknown exception");
+          }
           if (!keep_going) {
             sink.done();
           }

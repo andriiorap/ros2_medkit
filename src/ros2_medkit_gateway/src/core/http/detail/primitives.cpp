@@ -19,6 +19,7 @@
 #include <string>
 
 #include "ros2_medkit_gateway/core/http/error_codes.hpp"
+#include "ros2_medkit_gateway/core/http/json_text.hpp"
 
 namespace ros2_medkit_gateway {
 namespace http {
@@ -46,7 +47,7 @@ void write_json_body(FrameworkOrPluginAccess /*token*/, httplib::Response & res,
   if (status != 0) {
     res.status = status;
   }
-  res.set_content(body.dump(2), kContentTypeJson);
+  res.set_content(to_json_text(body, 2), kContentTypeJson);
 }
 
 void write_json_text(FrameworkOrPluginAccess /*token*/, httplib::Response & res, const std::string & body, int status) {
@@ -79,7 +80,7 @@ void write_generic_error(FrameworkOrPluginAccess /*token*/, httplib::Response & 
     error_json["parameters"] = err.params;
   }
 
-  res.set_content(error_json.dump(2), kContentTypeJson);
+  res.set_content(to_json_text(error_json, 2), kContentTypeJson);
 }
 
 void write_oauth2_error(FrameworkOrPluginAccess /*token*/, httplib::Response & res, const ErrorInfo & err) {
@@ -108,7 +109,7 @@ void write_oauth2_error(FrameworkOrPluginAccess /*token*/, httplib::Response & r
     res.set_header("WWW-Authenticate", challenge->get<std::string>());
   }
 
-  res.set_content(error_json.dump(2), kContentTypeJson);
+  res.set_content(to_json_text(error_json, 2), kContentTypeJson);
 }
 
 }  // namespace detail

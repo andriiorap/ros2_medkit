@@ -16,6 +16,7 @@
 
 #include <functional>
 #include <nlohmann/json.hpp>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1124,6 +1125,43 @@ TEST_F(RouteRegistryTest, UnavailableGateSendsRetryAfter) {
   const auto body = json::parse(response->body);
   EXPECT_EQ(body.at("error_code"), "service-unavailable");
   EXPECT_EQ(body.at("parameters"), starting.params);
+}
+
+// cpp-httplib does not catch what a content provider throws, so without the
+// guard in RouteRegistry::sse this test ends the test process.
+TEST_F(RouteRegistryTest, EventStreamThatThrowsIsClosed) {
+  registry_
+      .sse("/throwing",
+           [](TypedRequest) -> Result<ros2_medkit_gateway::http::SseStream> {
+             ros2_medkit_gateway::http::SseStream stream;
+             stream.next_event = [sent = false](httplib::DataSink & sink) mutable -> bool {
+               if (sent) {
+                 throw std::runtime_error("cannot write the event");
+               }
+               sent = true;
+               return sink.write("data: 1\n\n", 9);
+             };
+             return stream;
+           })
+      .tag("Test")
+      .summary("Throwing stream");
+
+  httplib::Server server;
+  registry_.register_all(server, "/api/v1");
+  const int port = server.bind_to_any_port("127.0.0.1");
+  ASSERT_GT(port, 0);
+  std::thread listener([&server]() {
+    server.listen_after_bind();
+  });
+  server.wait_until_ready();
+  httplib::Client client("127.0.0.1", port);
+  const auto response = client.Get("/api/v1/throwing");
+  server.stop();
+  listener.join();
+
+  ASSERT_TRUE(response);
+  EXPECT_EQ(response->status, 200);
+  EXPECT_EQ(response->body, "data: 1\n\n");
 }
 
 TEST_F(RouteRegistryTest, GatedStatusSurvivesEitherBuilderOrder) {

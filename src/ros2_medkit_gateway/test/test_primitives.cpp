@@ -89,6 +89,26 @@ TEST(WriteJsonBody, SetsContentTypeBodyAndDefaultStatus) {
   EXPECT_EQ(res.body, payload.dump(2));
 }
 
+TEST(WriteJsonBody, ReplacesBytesThatAreNotUtf8) {
+  httplib::Response res;
+  nlohmann::json payload{{"first", "temp 90\xB0"}, {"second", "ok"}};
+
+  write_json_body(access_token(), res, payload);
+
+  const auto parsed = nlohmann::json::parse(res.body);
+  EXPECT_EQ(parsed.at("first"), "temp 90\xEF\xBF\xBD");
+  EXPECT_EQ(parsed.at("second"), "ok");
+}
+
+TEST(WriteGenericError, ReplacesBytesThatAreNotUtf8) {
+  httplib::Response res;
+  ErrorInfo err{"not-found", "no entity \xFF", 404, nlohmann::json::object()};
+
+  write_generic_error(access_token(), res, err);
+
+  EXPECT_EQ(nlohmann::json::parse(res.body).at("message"), "no entity \xEF\xBF\xBD");
+}
+
 TEST(WriteJsonBody, IndentsWithTwoSpaces) {
   httplib::Response res;
   nlohmann::json payload{{"nested", nlohmann::json{{"key", "value"}}}};

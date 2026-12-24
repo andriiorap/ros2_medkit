@@ -157,3 +157,18 @@ TEST_F(SseTransportProviderTest, SuccessfulSampleFrameCarriesPayloadAndNoError) 
   EXPECT_EQ(payload.at("payload").at("value"), 42);
   EXPECT_TRUE(payload.contains("timestamp"));
 }
+
+TEST_F(SseTransportProviderTest, SampleWithBytesThatAreNotUtf8IsStillSent) {
+  auto created =
+      mgr_.create("node3", "apps", "/api/v1/apps/node3/data", "data", "/label", "sse", CyclicInterval::FAST, 60);
+  ASSERT_TRUE(created.has_value()) << created.error();
+
+  ResourceSamplerFn latin1 = [](SovdEntityType, const std::string &, const std::string &) {
+    return nlohmann::json{{"value", "90\xB0"}};
+  };
+  ASSERT_TRUE(provider_.start(*created, latin1, nullptr).has_value());
+
+  auto stream = provider_.make_sse_stream(created->id);
+  ASSERT_TRUE(stream.has_value());
+  EXPECT_EQ(first_frame_payload(*stream).at("payload").at("value"), "90\xEF\xBF\xBD");
+}
