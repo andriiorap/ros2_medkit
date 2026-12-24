@@ -21,7 +21,6 @@
 #include <memory>
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
-#include <set>
 #include <shared_mutex>
 #include <string>
 
@@ -116,9 +115,8 @@ class Ros2ActionTransport : public ActionTransport {
   mutable std::mutex subscriptions_mutex_;
   std::map<std::string, rclcpp::Subscription<action_msgs::msg::GoalStatusArray>::SharedPtr> status_subscriptions_;
   std::map<std::string, StatusCallback> status_callbacks_;
-  /// Goal ids in the latest status message of each subscribed path. No entry
-  /// until the first message.
-  std::map<std::string, std::set<std::string>> listed_goals_;
+  /// Latest status message of each subscribed path. No entry until the first.
+  std::map<std::string, action_msgs::msg::GoalStatusArray::ConstSharedPtr> latest_status_;
 };
 
 }  // namespace ros2_medkit_gateway::ros2

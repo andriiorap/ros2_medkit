@@ -20,8 +20,8 @@
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <string>
-#include <thread>
 
+#include "medkit_test/wait_until.hpp"
 #include "ros2_medkit_gateway/core/managers/operation_manager.hpp"
 #include "ros2_medkit_gateway/discovery/discovery_manager.hpp"
 #include "ros2_medkit_gateway/ros2/transports/ros2_action_transport.hpp"
@@ -324,12 +324,12 @@ TEST_F(TestOperationManager, test_server_holds_goal_follows_the_status_topic) {
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node_);
   auto spin_until = [&executor](const std::function<bool()> & done) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!done() && std::chrono::steady_clock::now() < deadline) {
-      executor.spin_some();
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    return done();
+    return medkit_test::wait_until(
+        [&] {
+          executor.spin_some();
+          return done();
+        },
+        std::chrono::seconds(10));
   };
   // A server that has published no status yet: nothing says the goal is gone.
   EXPECT_TRUE(spin_until([&] {
