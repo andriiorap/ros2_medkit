@@ -19,6 +19,11 @@
 #include "ros2_medkit_gateway/gateway_node.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
 
 namespace ros2_medkit_gateway {
 namespace discovery {
@@ -67,6 +72,59 @@ bool topic_path_matches(const std::string & topic, const std::string & topic_nam
   return false;
 }
 
+/// Bind each app to at most one of its candidate nodes, and each node to at
+/// most one app, so that as many apps as possible are bound.
+///
+/// This is maximum bipartite matching by augmenting paths (Kuhn's algorithm).
+/// Apps are taken in order. An app gets its first free candidate, and only when
+/// it has none are the apps holding its candidates moved to other nodes. A bound
+/// app may move but never loses its binding to a later app, so the order of the
+/// apps is their priority.
+///
+/// @param candidates For each app, the nodes it can bind to, one entry per FQN
+/// @return For each app, the node it is bound to, or nullptr
+std::vector<const App *> assign_nodes(const std::vector<std::vector<const App *>> & candidates) {
+  std::vector<const App *> bound(candidates.size(), nullptr);
+  std::map<std::string, size_t> holder;  // node FQN -> index of the app bound to it
+
+  for (size_t start = 0; start < candidates.size(); ++start) {
+    // Breadth-first over the apps that would have to move to let `start` in.
+    struct Step {
+      size_t app;        // the app that would take `node`
+      const App * node;  // the node it would take
+    };
+    std::map<std::string, Step> reached;  // node FQN -> how the search got to it
+    std::vector<size_t> queue{start};
+    const App * free_node = nullptr;
+    for (size_t next = 0; next < queue.size() && free_node == nullptr; ++next) {
+      const size_t app = queue[next];
+      for (const App * node : candidates[app]) {
+        const auto & fqn = node->bound_fqn.value();
+        if (!reached.emplace(fqn, Step{app, node}).second) {
+          continue;
+        }
+        const auto held = holder.find(fqn);
+        if (held == holder.end()) {
+          free_node = node;
+          break;
+        }
+        queue.push_back(held->second);
+      }
+    }
+
+    // Walk back to `start`: each app on the way takes the node it reached and
+    // hands the one it held to the app before it.
+    while (free_node != nullptr) {
+      const Step step = reached.at(free_node->bound_fqn.value());
+      const App * handed_over = bound[step.app];
+      bound[step.app] = step.node;
+      holder[step.node->bound_fqn.value()] = step.app;
+      free_node = handed_over;
+    }
+  }
+  return bound;
+}
+
 }  // namespace
 
 RuntimeLinker::RuntimeLinker(rclcpp::Node * node, bool filter_internal_nodes)
@@ -81,8 +139,48 @@ LinkingResult RuntimeLinker::link(const std::vector<App> & manifest_apps, const 
   // Track which runtime nodes have been matched
   std::set<std::string> matched_nodes;
 
+  // The nodes each manifest app can bind to, sorted by FQN. Empty for an app
+  // that is not linked at all.
+  std::vector<std::vector<const App *>> candidates(manifest_apps.size());
+  for (size_t i = 0; i < manifest_apps.size(); ++i) {
+    const auto & manifest_app = manifest_apps[i];
+    if (manifest_app.external.value_or(false) || !manifest_app.ros_binding.has_value() ||
+        manifest_app.ros_binding->is_empty()) {
+      continue;
+    }
+    const auto & binding = manifest_app.ros_binding.value();
+    for (const auto & rt_app : runtime_apps) {
+      if (!rt_app.bound_fqn.has_value()) {
+        continue;
+      }
+      const auto & fqn = rt_app.bound_fqn.value();
+      if (matches_binding(binding, fqn, extract_node_name(fqn), extract_namespace(fqn)) ||
+          (!binding.topic_namespace.empty() && matches_topic_namespace(binding.topic_namespace, rt_app))) {
+        candidates[i].push_back(&rt_app);
+      }
+    }
+    // Sort by FQN for deterministic selection, one entry per node
+    std::stable_sort(candidates[i].begin(), candidates[i].end(), [](const App * a, const App * b) {
+      return a->bound_fqn.value() < b->bound_fqn.value();
+    });
+    candidates[i].erase(std::unique(candidates[i].begin(), candidates[i].end(),
+                                    [](const App * a, const App * b) {
+                                      return a->bound_fqn.value() == b->bound_fqn.value();
+                                    }),
+                        candidates[i].end());
+  }
+
+  const std::vector<const App *> bound = assign_nodes(candidates);
+  for (size_t i = 0; i < manifest_apps.size(); ++i) {
+    if (bound[i] != nullptr) {
+      result.app_to_node[manifest_apps[i].id] = bound[i]->bound_fqn.value();
+      result.node_to_app[bound[i]->bound_fqn.value()] = manifest_apps[i].id;
+    }
+  }
+
   // Process each manifest app
-  for (const auto & manifest_app : manifest_apps) {
+  for (size_t i = 0; i < manifest_apps.size(); ++i) {
+    const auto & manifest_app = manifest_apps[i];
     App linked_app = manifest_app;  // Copy
     linked_app.is_online = false;
 
@@ -99,66 +197,20 @@ LinkingResult RuntimeLinker::link(const std::vector<App> & manifest_apps, const 
       continue;
     }
 
-    const auto & binding = manifest_app.ros_binding.value();
-    bool found = false;
-
-    // Collect candidates, excluding already-bound nodes
-    std::vector<const App *> candidates;
-
-    for (const auto & rt_app : runtime_apps) {
-      if (!rt_app.bound_fqn.has_value()) {
-        continue;
-      }
-      const auto & fqn = rt_app.bound_fqn.value();
-      if (matched_nodes.count(fqn)) {
-        continue;  // Node already bound to another app
-      }
-      auto node_name = extract_node_name(fqn);
-      auto node_ns = extract_namespace(fqn);
-      if (matches_binding(binding, fqn, node_name, node_ns)) {
-        candidates.push_back(&rt_app);
-      } else if (!binding.topic_namespace.empty() && matches_topic_namespace(binding.topic_namespace, rt_app)) {
-        candidates.push_back(&rt_app);
-      }
-    }
-
-    // Check if any candidates were excluded due to binding conflicts
-    if (candidates.empty()) {
-      // Check if there WOULD have been a match without exclusivity
-      for (const auto & rt_app : runtime_apps) {
-        if (!rt_app.bound_fqn.has_value()) {
-          continue;
-        }
-        const auto & fqn = rt_app.bound_fqn.value();
-        if (matched_nodes.count(fqn)) {
-          auto node_name = extract_node_name(fqn);
-          auto node_ns = extract_namespace(fqn);
-          if (matches_binding(binding, fqn, node_name, node_ns) ||
-              (!binding.topic_namespace.empty() && matches_topic_namespace(binding.topic_namespace, rt_app))) {
-            result.binding_conflicts++;
-            result.warnings.push_back("App '" + manifest_app.id + "' cannot bind to '" + fqn +
-                                      "' - already bound to app '" + result.node_to_app.at(fqn) + "'");
-            log_warn(result.warnings.back());
-            break;
-          }
-        }
-      }
-    }
-
-    // Sort candidates by FQN for deterministic selection
-    std::sort(candidates.begin(), candidates.end(), [](const App * a, const App * b) {
-      return a->bound_fqn.value() < b->bound_fqn.value();
-    });
-
-    if (!candidates.empty()) {
-      if (candidates.size() > 1 && binding.namespace_pattern == "*") {
-        result.wildcard_multi_match++;
-        log_warn("App '" + manifest_app.id + "' wildcard matched " + std::to_string(candidates.size()) +
-                 " nodes, selecting '" + candidates[0]->bound_fqn.value() + "'");
-      }
-
-      const auto & match = *candidates[0];
+    if (bound[i] != nullptr) {
+      const auto & match = *bound[i];
       const auto & match_fqn = match.bound_fqn.value();
+
+      // Nodes bound to an earlier app were never this app's to choose from
+      const auto choices = std::count_if(candidates[i].begin(), candidates[i].end(), [&](const App * node) {
+        return matched_nodes.count(node->bound_fqn.value()) == 0;
+      });
+      if (choices > 1 && manifest_app.ros_binding->namespace_pattern == "*") {
+        result.wildcard_multi_match++;
+        log_warn("App '" + manifest_app.id + "' wildcard matched " + std::to_string(choices) + " nodes, selecting '" +
+                 match_fqn + "'");
+      }
+
       linked_app.bound_fqn = match_fqn;
       linked_app.is_online = true;
       // inherit_runtime_resources=false keeps the manifest's declaration of
@@ -167,16 +219,19 @@ LinkingResult RuntimeLinker::link(const std::vector<App> & manifest_apps, const 
       if (config.inherit_runtime_resources) {
         enrich_app(linked_app, match);
       }
-
-      result.app_to_node[manifest_app.id] = match_fqn;
-      result.node_to_app[match_fqn] = manifest_app.id;
       matched_nodes.insert(match_fqn);
-      found = true;
 
       log_debug("Linked app '" + manifest_app.id + "' to node '" + match_fqn + "'");
-    }
-
-    if (!found) {
+    } else {
+      // Every node it matches is bound to another app, and none of those apps
+      // has another node to move to.
+      if (!candidates[i].empty()) {
+        const auto & fqn = candidates[i].front()->bound_fqn.value();
+        result.binding_conflicts++;
+        result.warnings.push_back("App '" + manifest_app.id + "' cannot bind to '" + fqn +
+                                  "' - already bound to app '" + result.node_to_app.at(fqn) + "'");
+        log_warn(result.warnings.back());
+      }
       result.unlinked_app_ids.push_back(manifest_app.id);
       log_debug("App '" + manifest_app.id + "' not linked (no matching node)");
     }

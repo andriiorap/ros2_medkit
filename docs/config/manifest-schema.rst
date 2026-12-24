@@ -824,6 +824,11 @@ ros_binding Fields
 2. **Wildcard namespace**: Set ``namespace: "*"`` to match node in any namespace
 3. **Topic namespace**: Match nodes by their published topic prefix
 
+A node binds to one app only. When several apps match the same nodes, the gateway
+links as many of them as it can: an app that matches several nodes leaves a node
+to an app that can use no other. When there are too few nodes, the app listed
+first in the manifest is linked.
+
 Example
 ~~~~~~~
 
