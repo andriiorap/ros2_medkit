@@ -14,8 +14,8 @@
 
 #include "ros2_medkit_serialization/type_cache.hpp"
 
-#include <regex>
 #include <shared_mutex>
+#include <utility>
 
 namespace ros2_medkit_serialization {
 
@@ -67,19 +67,29 @@ const TypeInfo_Cpp * TypeCache::get_message_type_info(const std::string & full_t
 std::optional<std::tuple<std::string, std::string, std::string>>
 TypeCache::parse_type_string(const std::string & full_type) {
   // Pattern: package/msg/TypeName or package/srv/TypeName or package/action/TypeName
-  static const std::regex type_regex(R"(^([a-zA-Z_][a-zA-Z0-9_]*)/(msg|srv|action)/(\w+)$)");
+  // Scanned by hand: the type can come from a request body at any length, and
+  // std::regex may recurse once per character.
+  static constexpr char kWordChars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
+  const size_t first = full_type.find('/');
+  const size_t last = full_type.rfind('/');
+  if (first == last) {
+    return std::nullopt;  // fewer than two slashes
+  }
 
-  std::smatch match;
-  if (!std::regex_match(full_type, match, type_regex)) {
+  std::string package = full_type.substr(0, first);
+  std::string interface_type = full_type.substr(first + 1, last - first - 1);
+  std::string type_name = full_type.substr(last + 1);
+
+  const auto is_word = [](const std::string & text) {
+    return !text.empty() && text.find_first_not_of(kWordChars) == std::string::npos;
+  };
+  if (!is_word(package) || (package.front() >= '0' && package.front() <= '9') || !is_word(type_name) ||
+      (interface_type != "msg" && interface_type != "srv" && interface_type != "action")) {
     return std::nullopt;
   }
 
   // Return (package, interface_type, type_name)
-  std::string package = match[1].str();
-  std::string interface_type = match[2].str();
-  std::string type_name = match[3].str();
-
-  return std::make_tuple(package, interface_type, type_name);
+  return std::make_tuple(std::move(package), std::move(interface_type), std::move(type_name));
 }
 
 bool TypeCache::is_cached(const std::string & package_name, const std::string & type_name) const {

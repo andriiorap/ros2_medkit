@@ -19,6 +19,7 @@
 
 #include <tl/expected.hpp>
 
+#include "ros2_medkit_gateway/core/http/entity_path_utils.hpp"
 #include "ros2_medkit_gateway/core/managers/subscription_manager.hpp"
 #include "ros2_medkit_gateway/core/resource_sampler.hpp"
 #include "ros2_medkit_gateway/core/subscription_transport.hpp"
@@ -31,12 +32,7 @@ namespace ros2_medkit_gateway {
 namespace handlers {
 
 /// Result of parsing a SOVD resource URI for subscription
-struct ParsedResourceUri {
-  std::string entity_type;  // "apps" or "components"
-  std::string entity_id;
-  std::string collection;     // "data", "faults", "x-medkit-metrics", etc.
-  std::string resource_path;  // path within collection (may be empty)
-};
+using ParsedResourceUri = ResourceUriParts;
 
 /**
  * @brief HTTP handlers for cyclic subscription CRUD and SSE streaming.

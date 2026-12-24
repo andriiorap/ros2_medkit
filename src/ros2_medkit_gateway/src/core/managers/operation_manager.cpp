@@ -19,9 +19,10 @@
 #include <chrono>
 #include <iomanip>
 #include <random>
-#include <regex>
 #include <set>
 #include <sstream>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "ros2_medkit_gateway/core/resource_change_notifier.hpp"
@@ -93,8 +94,22 @@ void OperationManager::set_notifier(ResourceChangeNotifier * notifier) {
 }
 
 bool OperationManager::is_valid_message_type(const std::string & type) {
-  static const std::regex type_regex(R"(^[a-zA-Z_][a-zA-Z0-9_]*/(srv|action|msg)/[a-zA-Z_][a-zA-Z0-9_]*$)");
-  return std::regex_match(type, type_regex);
+  // <package>/<srv|action|msg>/<Name>. Scanned by hand: the type can come from a
+  // request body at any length, and std::regex may recurse once per character.
+  static constexpr char kWordChars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
+  const auto is_identifier = [](std::string_view text) {
+    return !text.empty() && !(text.front() >= '0' && text.front() <= '9') &&
+           text.find_first_not_of(kWordChars) == std::string_view::npos;
+  };
+  const std::string_view view = type;
+  const size_t first = view.find('/');
+  const size_t last = view.rfind('/');
+  if (first == last) {
+    return false;  // fewer than two slashes
+  }
+  const std::string_view kind = view.substr(first + 1, last - first - 1);
+  return (kind == "srv" || kind == "action" || kind == "msg") && is_identifier(view.substr(0, first)) &&
+         is_identifier(view.substr(last + 1));
 }
 
 bool OperationManager::is_service_type(const std::string & type) {

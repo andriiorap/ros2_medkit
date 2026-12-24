@@ -14,6 +14,7 @@
 
 #include "ros2_medkit_gateway/core/http/entity_path_utils.hpp"
 
+#include <algorithm>
 #include <regex>
 #include <vector>
 
@@ -127,6 +128,37 @@ std::optional<EntityPathInfo> parse_entity_path(const std::string & request_path
   }
 
   return std::nullopt;
+}
+
+std::optional<ResourceUriParts> split_resource_uri(const std::string & uri) {
+  static const std::string kPrefix = "/api/v1/";
+  if (uri.compare(0, kPrefix.size(), kPrefix) != 0) {
+    return std::nullopt;
+  }
+  const size_t type_end = uri.find('/', kPrefix.size());
+  if (type_end == std::string::npos) {
+    return std::nullopt;
+  }
+  const size_t id_end = uri.find('/', type_end + 1);
+  if (id_end == std::string::npos) {
+    return std::nullopt;
+  }
+  const size_t collection_end = std::min(uri.find('/', id_end + 1), uri.size());
+
+  ResourceUriParts parts;
+  parts.entity_type = uri.substr(kPrefix.size(), type_end - kPrefix.size());
+  parts.entity_id = uri.substr(type_end + 1, id_end - type_end - 1);
+  parts.collection = uri.substr(id_end + 1, collection_end - id_end - 1);
+  parts.resource_path = uri.substr(collection_end);
+  if (parts.entity_type.empty() || parts.entity_id.empty() || parts.collection.empty() ||
+      parts.resource_path.find_first_of("\r\n") != std::string::npos) {
+    return std::nullopt;
+  }
+  return parts;
+}
+
+bool has_parent_segment(const std::string & path) {
+  return ("/" + path + "/").find("/../") != std::string::npos;
 }
 
 std::string extract_bulk_data_category(const std::string & path) {

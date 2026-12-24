@@ -157,6 +157,14 @@ TEST(ParseResourceUriTest, UpdateStatusUriMissingStatus) {
   EXPECT_FALSE(result.has_value());
 }
 
+TEST(ParseResourceUriTest, UpdateStatusUriWithTrailingPathRejected) {
+  EXPECT_FALSE(CyclicSubscriptionHandlers::parse_resource_uri("/api/v1/updates/my-package/status/").has_value());
+}
+
+TEST(ParseResourceUriTest, AreasRejected) {
+  EXPECT_FALSE(CyclicSubscriptionHandlers::parse_resource_uri("/api/v1/areas/zone1/data").has_value());
+}
+
 TEST(ParseResourceUriTest, UpdateStatusUriMissingId) {
   auto result = CyclicSubscriptionHandlers::parse_resource_uri("/api/v1/updates//status");
   EXPECT_FALSE(result.has_value());

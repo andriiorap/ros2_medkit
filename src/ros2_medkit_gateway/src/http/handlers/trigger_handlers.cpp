@@ -19,7 +19,6 @@
 #include <chrono>
 #include <cstddef>
 #include <optional>
-#include <regex>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -28,6 +27,7 @@
 
 #include "ros2_medkit_gateway/core/data_point_suggest.hpp"
 #include "ros2_medkit_gateway/core/faults/freeze_frame_source.hpp"
+#include "ros2_medkit_gateway/core/http/entity_path_utils.hpp"
 #include "ros2_medkit_gateway/core/http/error_codes.hpp"
 #include "ros2_medkit_gateway/core/http/http_utils.hpp"
 #include "ros2_medkit_gateway/core/models/entity_types.hpp"
@@ -685,31 +685,19 @@ std::string TriggerHandlers::extract_entity_type(const std::string & path) {
 tl::expected<TriggerParsedResourceUri, std::string> TriggerHandlers::parse_resource_uri(const std::string & resource) {
   // Entity-scoped format: /api/v1/{entity_type}/{entity_id}/{collection}[/{resource_path}]
   // Includes areas in addition to apps/components/functions
-  static const std::regex entity_regex(R"(^/api/v1/(areas|apps|components|functions)/([^/]+)/([^/]+)(/.*)?$)");
-  std::smatch match;
-  if (std::regex_match(resource, match, entity_regex)) {
-    TriggerParsedResourceUri parsed;
-    parsed.entity_type = match[1].str();
-    parsed.entity_id = match[2].str();
-    parsed.collection = match[3].str();
+  auto parts = split_resource_uri(resource);
+  if (parts && (parts->entity_type == "areas" || parts->entity_type == "apps" || parts->entity_type == "components" ||
+                parts->entity_type == "functions")) {
+    auto & parsed = *parts;
     // Percent-decoded as the GET path is, before the '..' check.
-    parsed.resource_path = match[4].matched ? httplib::detail::decode_url(match[4].str(), false) : "";
+    parsed.resource_path = httplib::detail::decode_url(parsed.resource_path, false);
 
     // Security: reject '..' as a path segment (not as substring of e.g. '/..foo')
-    if (!parsed.resource_path.empty()) {
-      std::string path = parsed.resource_path;
-      size_t pos = 0;
-      while (pos < path.size()) {
-        size_t next = path.find('/', pos + 1);
-        std::string segment = (next == std::string::npos) ? path.substr(pos) : path.substr(pos, next - pos);
-        if (segment == "/.." || segment == "..") {
-          return tl::make_unexpected(std::string("Resource path must not contain '..' as a path segment"));
-        }
-        pos = (next == std::string::npos) ? path.size() : next;
-      }
+    if (has_parent_segment(parsed.resource_path)) {
+      return tl::make_unexpected(std::string("Resource path must not contain '..' as a path segment"));
     }
 
-    return parsed;
+    return std::move(parsed);
   }
 
   return tl::make_unexpected(
