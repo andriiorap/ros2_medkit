@@ -625,13 +625,12 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
     // Events the log dropped before this stream read them. No id: a lost
     // frame does not move the client's cursor.
     if (read->lost > 0) {
-      const std::string frame =
-          "data: " +
-          TriggerManager::events_lost_frame(std::to_string(read->lost) + " event(s) lost: more fired than the " +
-                                            std::to_string(TriggerManager::kMaxPendingEventsPerTrigger) +
-                                            " the trigger's log holds before the client read them.")
-              .dump() +
-          "\n\n";
+      const std::string frame = "data: " +
+                                http::to_json_text(TriggerManager::events_lost_frame(
+                                    std::to_string(read->lost) + " event(s) lost: more fired than the " +
+                                    std::to_string(TriggerManager::kMaxPendingEventsPerTrigger) +
+                                    " the trigger's log holds before the client read them.")) +
+                                "\n\n";
       if (!sink.write(frame.data(), frame.size())) {
         return false;
       }

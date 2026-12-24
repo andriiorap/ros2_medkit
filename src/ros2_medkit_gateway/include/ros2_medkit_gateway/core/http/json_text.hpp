@@ -19,7 +19,7 @@
 
 namespace ros2_medkit_gateway::http {
 
-/// JSON text of a value sent to a client. Text from the ROS graph (a fault
+/// JSON text of a value for a client or a log line. Text from the ROS graph (a fault
 /// description, a log message) can hold bytes that are not UTF-8, and a plain
 /// `dump()` throws on them. Here each invalid sequence becomes U+FFFD.
 inline std::string to_json_text(const nlohmann::json & value, int indent = -1) {
