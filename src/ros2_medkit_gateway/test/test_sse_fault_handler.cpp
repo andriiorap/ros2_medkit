@@ -967,7 +967,7 @@ TEST_F(SSEFaultHandlerTest, StreamSanitizesNewlinesInEventType) {
 }
 
 TEST_F(SSEFaultHandlerTest, StreamReplacesBytesThatAreNotUtf8) {
-  auto event = make_fault_event(FaultEvent::EVENT_CONFIRMED, "FAULT_LATIN1", 300);
+  auto event = make_fault_event("fault\xB0", "FAULT_LATIN1", 300);
   event.fault.description = "temp 90\xB0";
   enqueue_event(event);
 
@@ -975,7 +975,10 @@ TEST_F(SSEFaultHandlerTest, StreamReplacesBytesThatAreNotUtf8) {
   httplib::Response res;
   handler_->handle_stream(req, res);
 
-  const auto payload = parse_sse_payload(read_stream_once(res, 1));
+  const auto output = read_stream_once(res, 1);
+  EXPECT_NE(output.find("event: fault\xEF\xBF\xBD\n"), std::string::npos) << output;
+  const auto payload = parse_sse_payload(output);
+  EXPECT_EQ(payload["event_type"], "fault\xEF\xBF\xBD");
   EXPECT_EQ(payload["fault"]["fault_code"], "FAULT_LATIN1");
   EXPECT_EQ(payload["fault"]["description"], "temp 90\xEF\xBF\xBD");
 

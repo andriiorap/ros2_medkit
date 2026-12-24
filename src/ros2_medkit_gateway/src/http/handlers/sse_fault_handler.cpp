@@ -47,10 +47,11 @@ namespace fd = ros2_medkit::fault_detection;
 
 namespace {
 
+/// The event type as the `event:` line can carry it: no line break, valid UTF-8.
 std::string sanitize_sse_event_type(std::string event_type) {
   event_type.erase(std::remove(event_type.begin(), event_type.end(), '\r'), event_type.end());
   event_type.erase(std::remove(event_type.begin(), event_type.end(), '\n'), event_type.end());
-  return event_type;
+  return nlohmann::json::parse(http::to_json_text(event_type)).get<std::string>();
 }
 
 }  // namespace
