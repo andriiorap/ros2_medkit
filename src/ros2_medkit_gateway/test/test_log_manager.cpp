@@ -285,6 +285,59 @@ TEST_F(LogManagerBufferTest, MaxEntriesCapsMostRecentEntries) {
 }
 
 // @verifies REQ_INTEROP_061
+TEST_F(LogManagerBufferTest, MaxEntriesKeepsTheNewestAcrossLoggers) {
+  // The cap counts all loggers of the entity together, whatever buffer an entry
+  // is in and in whatever order the entries arrived.
+  mgr_->inject_entry_for_testing(make_entry(6, "a"));
+  mgr_->inject_entry_for_testing(make_entry(1, "a"));
+  mgr_->inject_entry_for_testing(make_entry(5, "b"));
+  mgr_->inject_entry_for_testing(make_entry(2, "b"));
+  mgr_->inject_entry_for_testing(make_entry(4, "c"));
+  mgr_->inject_entry_for_testing(make_entry(7, "not_asked_for"));
+  mgr_->update_config("my_entity", std::nullopt, 3u);
+
+  auto result = mgr_->get_logs({"/a", "/b", "/c"}, false, "", "", "my_entity");
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->size(), 3u);
+  EXPECT_EQ((*result)[0]["id"], "log_4");
+  EXPECT_EQ((*result)[1]["id"], "log_5");
+  EXPECT_EQ((*result)[2]["id"], "log_6");
+}
+
+TEST_F(LogManagerBufferTest, GetLogsCoversTheLoggersLoggerMatchesAccepts) {
+  // get_logs() looks loggers up by name instead of calling logger_matches() for
+  // each FQN. Both must give the same answer.
+  const std::vector<std::string> loggers = {"ns/node",   "ns.node", "ns/node/sub", "ns.node.sub", "ns/node.sub",
+                                            "ns.node/x", "ns",      "ns/nodes",    "node",        "other.ns.node"};
+  const std::vector<std::vector<std::string>> fqn_sets = {{"/ns/node"}, {"ns/node"}, {"/ns"}, {"/node", "/other"}, {}};
+  int64_t id = 0;
+  for (const auto & logger : loggers) {
+    mgr_->inject_entry_for_testing(make_entry(++id, logger));
+  }
+
+  for (const auto & fqns : fqn_sets) {
+    for (const bool prefix_match : {false, true}) {
+      std::vector<std::string> expected;
+      for (const auto & logger : loggers) {
+        if (std::any_of(fqns.begin(), fqns.end(), [&](const std::string & fqn) {
+              return LogManager::logger_matches(logger, fqn, prefix_match);
+            })) {
+          expected.push_back(logger);
+        }
+      }
+      auto result = mgr_->get_logs(fqns, prefix_match, "", "", "");
+      ASSERT_TRUE(result.has_value());
+      std::vector<std::string> served;
+      for (const auto & item : *result) {
+        served.push_back(item["context"]["node"].get<std::string>());
+      }
+      EXPECT_EQ(served, expected) << "first fqn: " << (fqns.empty() ? "none" : fqns.front())
+                                  << ", prefix_match: " << prefix_match;
+    }
+  }
+}
+
+// @verifies REQ_INTEROP_061
 TEST_F(LogManagerBufferTest, ContextFilterMatchesSubstring) {
   mgr_->inject_entry_for_testing(make_entry(1, "powertrain/engine/temp_sensor"));
   mgr_->inject_entry_for_testing(make_entry(2, "powertrain/engine/pressure"));

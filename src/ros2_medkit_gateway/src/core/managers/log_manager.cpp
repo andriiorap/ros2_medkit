@@ -20,7 +20,10 @@
 #include <ctime>
 #include <iomanip>
 #include <sstream>
+#include <string>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include "ros2_medkit_gateway/core/resource_change_notifier.hpp"
 
@@ -38,6 +41,44 @@ constexpr uint8_t kLevelInfo = 20;
 constexpr uint8_t kLevelWarn = 30;
 constexpr uint8_t kLevelError = 40;
 constexpr uint8_t kLevelFatal = 50;
+
+/// The loggers a set of node FQNs covers. The same rule as
+/// LogManager::logger_matches() for each FQN, at the cost of a hash lookup per
+/// logger (per segment with prefix match) instead of a scan of every FQN.
+class LoggerSet {
+ public:
+  LoggerSet(const std::vector<std::string> & node_fqns, bool prefix_match) : prefix_match_(prefix_match) {
+    for (const auto & fqn : node_fqns) {
+      std::string name = LogManager::normalize_fqn(fqn);
+      slash_names_.insert(name);
+      std::replace(name.begin(), name.end(), '/', '.');
+      dot_names_.insert(std::move(name));
+    }
+  }
+
+  bool covers(const std::string & logger_name) const {
+    if (slash_names_.count(logger_name) > 0 || dot_names_.count(logger_name) > 0) {
+      return true;
+    }
+    if (!prefix_match_) {
+      return false;
+    }
+    // A prefix covers only whole segments, so it ends right before a separator.
+    for (size_t end = logger_name.find_first_of("/."); end != std::string::npos;
+         end = logger_name.find_first_of("/.", end + 1)) {
+      const auto & names = logger_name[end] == '/' ? slash_names_ : dot_names_;
+      if (names.count(logger_name.substr(0, end)) > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+ private:
+  bool prefix_match_;
+  std::unordered_set<std::string> slash_names_;
+  std::unordered_set<std::string> dot_names_;
+};
 
 }  // namespace
 
@@ -433,19 +474,17 @@ tl::expected<json, std::string> LogManager::get_logs(const std::vector<std::stri
     }
   }
 
+  const LoggerSet loggers(node_fqns, prefix_match);
   std::vector<LogEntry> collected;
   std::unordered_set<int64_t> collected_markers;
 
   {
     std::lock_guard<std::mutex> lock(buffers_mutex_);
+    std::vector<const LogEntry *> matching;
     for (const auto & [buf_name, buf] : buffers_) {
-      const bool matches = std::any_of(node_fqns.begin(), node_fqns.end(), [&](const std::string & fqn) {
-        return logger_matches(buf_name, fqn, prefix_match);
-      });
-      if (!matches) {
+      if (!loggers.covers(buf_name)) {
         continue;
       }
-
       for (const auto & entry : buf) {
         if (entry.level < min_level) {
           continue;
@@ -453,11 +492,26 @@ tl::expected<json, std::string> LogManager::get_logs(const std::vector<std::stri
         if (!context_filter.empty() && entry.name.find(context_filter) == std::string::npos) {
           continue;
         }
-        if (marker_ids && marker_ids_.count(entry.id) > 0) {
-          collected_markers.insert(entry.id);
-        }
-        collected.push_back(entry);
+        matching.push_back(&entry);
       }
+    }
+
+    // Keep the most recent max_entries. Only those are copied, because the lock
+    // is the one every incoming log message waits for.
+    if (matching.size() > cfg.max_entries) {
+      const auto first_kept = matching.end() - static_cast<ptrdiff_t>(cfg.max_entries);
+      std::nth_element(matching.begin(), first_kept, matching.end(), [](const LogEntry * a, const LogEntry * b) {
+        return a->id < b->id;
+      });
+      matching.erase(matching.begin(), first_kept);
+    }
+
+    collected.reserve(matching.size());
+    for (const LogEntry * entry : matching) {
+      if (marker_ids && marker_ids_.count(entry->id) > 0) {
+        collected_markers.insert(entry->id);
+      }
+      collected.push_back(*entry);
     }
   }
 
@@ -465,11 +519,6 @@ tl::expected<json, std::string> LogManager::get_logs(const std::vector<std::stri
   std::sort(collected.begin(), collected.end(), [](const LogEntry & a, const LogEntry & b) {
     return a.id < b.id;
   });
-
-  // Cap to max_entries (most recent N)
-  if (collected.size() > cfg.max_entries) {
-    collected.erase(collected.begin(), collected.begin() + static_cast<ptrdiff_t>(collected.size() - cfg.max_entries));
-  }
 
   json items = json::array();
   for (const auto & e : collected) {
