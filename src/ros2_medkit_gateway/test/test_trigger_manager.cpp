@@ -324,6 +324,7 @@ TEST_F(TriggerManagerTest, EventsGetConsecutiveStreamIdsWhenTheyFire) {
   auto created = manager_->create(req);
   ASSERT_TRUE(created.has_value());
 
+  const auto trigger = manager_->open_stream(created->id, std::nullopt)->trigger;
   const auto before = manager_->newest_stream_id(created->id);
   ASSERT_TRUE(before.has_value());
   EXPECT_LT(*before, kMaxFirstStreamId);
@@ -335,22 +336,19 @@ TEST_F(TriggerManagerTest, EventsGetConsecutiveStreamIdsWhenTheyFire) {
   notifier_.shutdown();
   EXPECT_EQ(manager_->newest_stream_id(created->id), *before + 2);
 
-  auto read = manager_->read_stream_events(created->id, *before);
-  ASSERT_TRUE(read.has_value());
-  EXPECT_EQ(read->lost, 0u);
-  ASSERT_EQ(read->events.size(), 2u);
-  EXPECT_EQ(read->events[0].id, *before + 1);
-  EXPECT_EQ(read->events[1].id, *before + 2);
-  EXPECT_EQ(read->events[0].frame.at("payload"), json(1.0));
+  auto read = TriggerManager::read_stream_events(trigger, *before);
+  EXPECT_EQ(read.lost, 0u);
+  ASSERT_EQ(read.events.size(), 2u);
+  EXPECT_EQ(read.events[0].id, *before + 1);
+  EXPECT_EQ(read.events[1].id, *before + 2);
+  EXPECT_EQ(read.events[0].frame.at("payload"), json(1.0));
 
   // A cursor at the newest event has nothing to read.
-  read = manager_->read_stream_events(created->id, *before + 2);
-  ASSERT_TRUE(read.has_value());
-  EXPECT_EQ(read->lost, 0u);
-  EXPECT_TRUE(read->events.empty());
+  read = TriggerManager::read_stream_events(trigger, *before + 2);
+  EXPECT_EQ(read.lost, 0u);
+  EXPECT_TRUE(read.events.empty());
 
   EXPECT_FALSE(manager_->newest_stream_id("no_such_trigger").has_value());
-  EXPECT_FALSE(manager_->read_stream_events("no_such_trigger", 0).has_value());
 }
 
 // Readers do not take events from each other: two cursors at the same point
@@ -361,6 +359,7 @@ TEST_F(TriggerManagerTest, EveryReaderGetsEveryEvent) {
   req.multishot = true;
   auto created = manager_->create(req);
   ASSERT_TRUE(created.has_value());
+  const auto trigger = manager_->open_stream(created->id, std::nullopt)->trigger;
   const uint64_t cursor = *manager_->newest_stream_id(created->id);
 
   notifier_.notify("data", SovdEntityType::APP, "sensor", "/temperature", json(1.0));
@@ -372,20 +371,19 @@ TEST_F(TriggerManagerTest, EveryReaderGetsEveryEvent) {
   EXPECT_FALSE(manager_->consume_pending_event(created->id).has_value());
 
   for (int reader = 0; reader < 2; ++reader) {
-    auto read = manager_->read_stream_events(created->id, cursor);
-    ASSERT_TRUE(read.has_value());
-    ASSERT_EQ(read->events.size(), 2u) << "reader " << reader;
-    EXPECT_EQ(read->events[0].frame.at("payload"), json(1.0));
-    EXPECT_EQ(read->events[1].frame.at("payload"), json(2.0));
+    auto read = TriggerManager::read_stream_events(trigger, cursor);
+    ASSERT_EQ(read.events.size(), 2u) << "reader " << reader;
+    EXPECT_EQ(read.events[0].frame.at("payload"), json(1.0));
+    EXPECT_EQ(read.events[1].frame.at("payload"), json(2.0));
   }
   // A new stream starts after the newest event a stream sent, never lower.
   EXPECT_EQ(manager_->stream_cursor_range(created->id)->delivered, cursor);
-  manager_->mark_delivered(created->id, cursor + 2);
-  manager_->mark_delivered(created->id, cursor + 1);
+  TriggerManager::mark_delivered(trigger, cursor + 2);
+  TriggerManager::mark_delivered(trigger, cursor + 1);
   EXPECT_EQ(manager_->stream_cursor_range(created->id)->delivered, cursor + 2);
 
-  EXPECT_TRUE(manager_->wait_for_stream_event(created->id, cursor, std::chrono::milliseconds(0)));
-  EXPECT_FALSE(manager_->wait_for_stream_event(created->id, cursor + 2, std::chrono::milliseconds(0)));
+  EXPECT_TRUE(manager_->wait_for_stream_event(trigger, cursor, std::chrono::milliseconds(0)));
+  EXPECT_FALSE(manager_->wait_for_stream_event(trigger, cursor + 2, std::chrono::milliseconds(0)));
 }
 
 // Firing removes a one-shot trigger. A stream opened before that still reads its event.
@@ -399,7 +397,6 @@ TEST_F(TriggerManagerTest, OpenStreamReadsTheEventOfAFiredOneShotTrigger) {
   notifier_.shutdown();
 
   ASSERT_FALSE(manager_->is_active(created->id));
-  ASSERT_FALSE(manager_->read_stream_events(created->id, start->cursor).has_value());
 
   EXPECT_TRUE(manager_->wait_for_stream_event(start->trigger, start->cursor, std::chrono::milliseconds(0)));
   const auto read = TriggerManager::read_stream_events(start->trigger, start->cursor);
@@ -427,6 +424,7 @@ TEST_F(TriggerManagerTest, LogOverflowReportsLostEventsToAReaderBehindIt) {
   req.multishot = true;
   auto created = manager_->create(req);
   ASSERT_TRUE(created.has_value());
+  const auto trigger = manager_->open_stream(created->id, std::nullopt)->trigger;
   const uint64_t cursor = *manager_->newest_stream_id(created->id);
 
   const int fired = static_cast<int>(TriggerManager::kMaxPendingEventsPerTrigger) + 5;
@@ -435,12 +433,11 @@ TEST_F(TriggerManagerTest, LogOverflowReportsLostEventsToAReaderBehindIt) {
   }
   notifier_.shutdown();  // drains the queue: every change above reached the trigger
 
-  auto read = manager_->read_stream_events(created->id, cursor);
-  ASSERT_TRUE(read.has_value());
-  EXPECT_EQ(read->lost, 5u);
-  ASSERT_EQ(read->events.size(), TriggerManager::kMaxPendingEventsPerTrigger);
-  EXPECT_EQ(read->events.front().frame.at("payload"), json(5));
-  EXPECT_EQ(read->events.front().id, cursor + 6);
+  auto read = TriggerManager::read_stream_events(trigger, cursor);
+  EXPECT_EQ(read.lost, 5u);
+  ASSERT_EQ(read.events.size(), TriggerManager::kMaxPendingEventsPerTrigger);
+  EXPECT_EQ(read.events.front().frame.at("payload"), json(5));
+  EXPECT_EQ(read.events.front().id, cursor + 6);
 
   auto range = manager_->stream_cursor_range(created->id);
   ASSERT_TRUE(range.has_value());
@@ -448,7 +445,7 @@ TEST_F(TriggerManagerTest, LogOverflowReportsLostEventsToAReaderBehindIt) {
   EXPECT_EQ(range->newest, cursor + static_cast<uint64_t>(fired));
   EXPECT_EQ(range->first, cursor);
   EXPECT_EQ(range->delivered, cursor) << "no stream sent anything, also not what the log dropped";
-  EXPECT_EQ(manager_->read_stream_events(created->id, range->lowest)->lost, 0u);
+  EXPECT_EQ(TriggerManager::read_stream_events(trigger, range->lowest).lost, 0u);
 
   // A stream without Last-Event-ID starts at `delivered`, below the log: its
   // first read reports the dropped events, then gets every event held.
@@ -456,9 +453,9 @@ TEST_F(TriggerManagerTest, LogOverflowReportsLostEventsToAReaderBehindIt) {
   ASSERT_TRUE(fresh.has_value());
   EXPECT_FALSE(fresh->unknown_id);
   EXPECT_EQ(fresh->cursor, cursor);
-  auto fresh_read = manager_->read_stream_events(created->id, fresh->cursor);
-  EXPECT_EQ(fresh_read->lost, 5u);
-  EXPECT_EQ(fresh_read->events.size(), TriggerManager::kMaxPendingEventsPerTrigger);
+  auto fresh_read = TriggerManager::read_stream_events(trigger, fresh->cursor);
+  EXPECT_EQ(fresh_read.lost, 5u);
+  EXPECT_EQ(fresh_read.events.size(), TriggerManager::kMaxPendingEventsPerTrigger);
 
   // A Last-Event-ID of this run behind the log resumes there: lost count,
   // then the events the log still holds (none skipped).
@@ -466,9 +463,9 @@ TEST_F(TriggerManagerTest, LogOverflowReportsLostEventsToAReaderBehindIt) {
   ASSERT_TRUE(behind.has_value());
   EXPECT_FALSE(behind->unknown_id);
   EXPECT_EQ(behind->cursor, cursor + 2);
-  auto behind_read = manager_->read_stream_events(created->id, behind->cursor);
-  EXPECT_EQ(behind_read->lost, 3u);
-  EXPECT_EQ(behind_read->events.size(), TriggerManager::kMaxPendingEventsPerTrigger);
+  auto behind_read = TriggerManager::read_stream_events(trigger, behind->cursor);
+  EXPECT_EQ(behind_read.lost, 3u);
+  EXPECT_EQ(behind_read.events.size(), TriggerManager::kMaxPendingEventsPerTrigger);
 
   // An id outside this run (below the first cursor, above the newest, or not
   // a number) is unknown: the stream starts at the newest event.

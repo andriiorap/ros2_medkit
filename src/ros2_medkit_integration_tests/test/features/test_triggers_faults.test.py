@@ -120,16 +120,20 @@ class TestTriggersFaults(GatewayTestCase):
         return f'{self.BASE_URL}{trig["event_source"].removeprefix(API_BASE_PATH)}'
 
     def _create_fault_trigger(self, entity_type='apps', entity_id='lidar_sensor',
-                              *, multishot=True, lifetime=None):
-        """Create a trigger on faults collection for the given entity."""
+                              *, multishot=True, lifetime=None, path=None, condition=None):
+        """Create a trigger on faults collection for the given entity.
+
+        ``multishot=None`` leaves the field out, so the gateway's default applies.
+        """
         resource = f'/api/v1/{entity_type}/{entity_id}/faults'
         body = {
             'resource': resource,
-            'trigger_condition': {
-                'condition_type': 'OnChange',
-            },
-            'multishot': multishot,
+            'trigger_condition': condition or {'condition_type': 'OnChange'},
         }
+        if multishot is not None:
+            body['multishot'] = multishot
+        if path is not None:
+            body['path'] = path
         if lifetime is not None:
             body['lifetime'] = lifetime
         r = requests.post(
@@ -294,18 +298,9 @@ class TestTriggersFaults(GatewayTestCase):
         reports by itself do not fire the trigger before the stream is open.
         """
         code = 'TRIGGER_ONE_SHOT_PROBE'
-        r = requests.post(
-            f'{self.BASE_URL}/apps/lidar_sensor/triggers',
-            json={
-                'resource': '/api/v1/apps/lidar_sensor/faults',
-                'path': '/fault_code',
-                'trigger_condition': {'condition_type': 'OnChangeTo', 'target_value': code},
-                'lifetime': 120,
-            },
-            timeout=5,
-        )
-        self.assertEqual(r.status_code, 201, f'Create failed: {r.text}')
-        trig = r.json()
+        trig = self._create_fault_trigger(
+            multishot=None, lifetime=120, path='/fault_code',
+            condition={'condition_type': 'OnChangeTo', 'target_value': code})
         self.addCleanup(self._delete_trigger, trig['id'])
         self.assertFalse(trig['multishot'])
 

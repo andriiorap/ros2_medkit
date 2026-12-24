@@ -197,19 +197,15 @@ class TriggerManager {
 
   /// Block until the trigger has an event after `cursor`, it stops being
   /// active, or the manager shuts down (true), or until timeout (false).
-  bool wait_for_stream_event(const std::string & trigger_id, uint64_t cursor, std::chrono::milliseconds timeout);
   bool wait_for_stream_event(const StreamHandle & trigger, uint64_t cursor, std::chrono::milliseconds timeout);
 
-  /// Events after `cursor`. nullopt if the trigger does not exist.
-  std::optional<StreamRead> read_stream_events(const std::string & trigger_id, uint64_t cursor);
-  /// The same for a held trigger, also after it was removed.
+  /// Events after `cursor`, also after the trigger was removed.
   static StreamRead read_stream_events(const StreamHandle & trigger, uint64_t cursor);
 
   /// See StreamCursorRange. nullopt if the trigger does not exist.
   std::optional<StreamCursorRange> stream_cursor_range(const std::string & trigger_id);
 
   /// A stream sent the events up to `id` (see StreamCursorRange::delivered).
-  void mark_delivered(const std::string & trigger_id, uint64_t id);
   static void mark_delivered(const StreamHandle & trigger, uint64_t id);
 
   /// The newest event's stream id (StreamCursorRange::newest). Ids start at a

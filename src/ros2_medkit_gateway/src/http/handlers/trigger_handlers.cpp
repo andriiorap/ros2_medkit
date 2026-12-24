@@ -551,9 +551,8 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
   // id-only block (no event fires in an EventSource), so a quiet trigger
   // still leaves it a cursor to reconnect with.
   std::string opening_frame;
-  const uint64_t start_cursor = start->cursor;
   if (!header) {
-    opening_frame = "id: " + std::to_string(start_cursor) + "\n\n";
+    opening_frame = "id: " + std::to_string(start->cursor) + "\n\n";
   } else if (start->unknown_id) {
     opening_frame = "data: " +
                     TriggerManager::events_lost_frame(
@@ -578,7 +577,7 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
 
   http::SseStream stream;
   stream.next_event = [&mgr, tid = trigger_id, trigger = std::move(start->trigger), tracker_guard,
-                       opening_frame = std::move(opening_frame), cursor = start_cursor,
+                       opening_frame = std::move(opening_frame), cursor = start->cursor,
                        tls_fd = req.tls_socket_fd()](httplib::DataSink & sink) mutable -> bool {
     if (!opening_frame.empty()) {
       if (!sink.write(opening_frame.data(), opening_frame.size())) {

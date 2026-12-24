@@ -683,15 +683,6 @@ std::shared_ptr<TriggerManager::TriggerState> TriggerManager::find_state(const s
   return it == triggers_.end() ? nullptr : it->second;
 }
 
-bool TriggerManager::wait_for_stream_event(const std::string & trigger_id, uint64_t cursor,
-                                           std::chrono::milliseconds timeout) {
-  auto state = find_state(trigger_id);
-  if (!state) {
-    return true;  // Already removed - signal caller to stop
-  }
-  return wait_for_stream_event(state, cursor, timeout);
-}
-
 bool TriggerManager::wait_for_stream_event(const StreamHandle & trigger, uint64_t cursor,
                                            std::chrono::milliseconds timeout) {
   std::unique_lock<std::mutex> sub_lock(trigger->mtx);
@@ -799,15 +790,6 @@ bool TriggerManager::is_active(const std::string & trigger_id) {
   return false;
 }
 
-std::optional<TriggerManager::StreamRead> TriggerManager::read_stream_events(const std::string & trigger_id,
-                                                                             uint64_t cursor) {
-  auto state = find_state(trigger_id);
-  if (!state) {
-    return std::nullopt;
-  }
-  return read_stream_events(state, cursor);
-}
-
 TriggerManager::StreamRead TriggerManager::read_stream_events(const StreamHandle & trigger, uint64_t cursor) {
   std::lock_guard<std::mutex> sub_lock(trigger->mtx);
   StreamRead read;
@@ -852,14 +834,6 @@ TriggerManager::open_stream(const std::string & trigger_id, const std::optional<
     return StreamStart{std::move(state), range.newest, true};
   }
   return StreamStart{std::move(state), resume_at, false};
-}
-
-void TriggerManager::mark_delivered(const std::string & trigger_id, uint64_t id) {
-  auto state = find_state(trigger_id);
-  if (!state) {
-    return;
-  }
-  mark_delivered(state, id);
 }
 
 void TriggerManager::mark_delivered(const StreamHandle & trigger, uint64_t id) {
