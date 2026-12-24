@@ -346,6 +346,18 @@ TEST_F(TestOperationManager, test_server_holds_goal_follows_the_status_topic) {
   })) << "the server's status does not list this goal";
   EXPECT_TRUE(action_transport_->server_holds_goal(path, held));
 
+  message.status_list[0].status = action_msgs::msg::GoalStatus::STATUS_SUCCEEDED;
+  publisher->publish(message);
+  EXPECT_TRUE(spin_until([&] {
+    return !action_transport_->server_holds_goal(path, held);
+  })) << "the goal is listed as finished";
+
+  message.status_list[0].status = action_msgs::msg::GoalStatus::STATUS_EXECUTING;
+  publisher->publish(message);
+  EXPECT_TRUE(spin_until([&] {
+    return action_transport_->server_holds_goal(path, held);
+  }));
+
   publisher.reset();
   EXPECT_TRUE(spin_until([&] {
     return !action_transport_->server_holds_goal(path, held);

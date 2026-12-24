@@ -531,7 +531,11 @@ bool Ros2ActionTransport::server_holds_goal(const std::string & action_path, con
   }
   const auto & goals = latest->second->status_list;
   return std::any_of(goals.begin(), goals.end(), [&goal_id](const auto & status) {
-    return uuid_bytes_to_hex(status.goal_info.goal_id.uuid) == goal_id;
+    // A finished goal can stay in the latest message for as long as no other goal changes state.
+    const bool finished = status.status == action_msgs::msg::GoalStatus::STATUS_SUCCEEDED ||
+                          status.status == action_msgs::msg::GoalStatus::STATUS_CANCELED ||
+                          status.status == action_msgs::msg::GoalStatus::STATUS_ABORTED;
+    return !finished && uuid_bytes_to_hex(status.goal_info.goal_id.uuid) == goal_id;
   });
 }
 
