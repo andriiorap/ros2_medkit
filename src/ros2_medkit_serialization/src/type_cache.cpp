@@ -14,7 +14,6 @@
 
 #include "ros2_medkit_serialization/type_cache.hpp"
 
-#include <algorithm>
 #include <shared_mutex>
 #include <utility>
 
@@ -70,25 +69,21 @@ TypeCache::parse_type_string(const std::string & full_type) {
   // Pattern: package/msg/TypeName or package/srv/TypeName or package/action/TypeName
   // Scanned by hand: the type can come from a request body at any length, and
   // std::regex may recurse once per character.
-  const size_t kind_begin = full_type.find('/');
-  const size_t kind_end = kind_begin == std::string::npos ? kind_begin : full_type.find('/', kind_begin + 1);
-  if (kind_end == std::string::npos) {
-    return std::nullopt;
+  static constexpr char kWordChars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
+  const size_t first = full_type.find('/');
+  const size_t last = full_type.rfind('/');
+  if (first == last) {
+    return std::nullopt;  // fewer than two slashes
   }
 
-  std::string package = full_type.substr(0, kind_begin);
-  std::string interface_type = full_type.substr(kind_begin + 1, kind_end - kind_begin - 1);
-  std::string type_name = full_type.substr(kind_end + 1);
+  std::string package = full_type.substr(0, first);
+  std::string interface_type = full_type.substr(first + 1, last - first - 1);
+  std::string type_name = full_type.substr(last + 1);
 
-  const auto is_digit = [](char c) {
-    return c >= '0' && c <= '9';
+  const auto is_word = [](const std::string & text) {
+    return !text.empty() && text.find_first_not_of(kWordChars) == std::string::npos;
   };
-  const auto is_word = [&is_digit](const std::string & text) {
-    return !text.empty() && std::all_of(text.begin(), text.end(), [&is_digit](char c) {
-      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || is_digit(c);
-    });
-  };
-  if (!is_word(package) || is_digit(package.front()) || !is_word(type_name) ||
+  if (!is_word(package) || (package.front() >= '0' && package.front() <= '9') || !is_word(type_name) ||
       (interface_type != "msg" && interface_type != "srv" && interface_type != "action")) {
     return std::nullopt;
   }

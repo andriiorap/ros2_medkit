@@ -96,23 +96,20 @@ void OperationManager::set_notifier(ResourceChangeNotifier * notifier) {
 bool OperationManager::is_valid_message_type(const std::string & type) {
   // <package>/<srv|action|msg>/<Name>. Scanned by hand: the type can come from a
   // request body at any length, and std::regex may recurse once per character.
+  static constexpr char kWordChars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
   const auto is_identifier = [](std::string_view text) {
-    const auto is_letter = [](char c) {
-      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-    };
-    return !text.empty() && is_letter(text.front()) && std::all_of(text.begin(), text.end(), [&](char c) {
-      return is_letter(c) || (c >= '0' && c <= '9');
-    });
+    return !text.empty() && !(text.front() >= '0' && text.front() <= '9') &&
+           text.find_first_not_of(kWordChars) == std::string_view::npos;
   };
   const std::string_view view = type;
-  const size_t kind_begin = view.find('/');
-  const size_t kind_end = kind_begin == std::string_view::npos ? kind_begin : view.find('/', kind_begin + 1);
-  if (kind_end == std::string_view::npos) {
-    return false;
+  const size_t first = view.find('/');
+  const size_t last = view.rfind('/');
+  if (first == last) {
+    return false;  // fewer than two slashes
   }
-  const std::string_view kind = view.substr(kind_begin + 1, kind_end - kind_begin - 1);
-  return (kind == "srv" || kind == "action" || kind == "msg") && is_identifier(view.substr(0, kind_begin)) &&
-         is_identifier(view.substr(kind_end + 1));
+  const std::string_view kind = view.substr(first + 1, last - first - 1);
+  return (kind == "srv" || kind == "action" || kind == "msg") && is_identifier(view.substr(0, first)) &&
+         is_identifier(view.substr(last + 1));
 }
 
 bool OperationManager::is_service_type(const std::string & type) {

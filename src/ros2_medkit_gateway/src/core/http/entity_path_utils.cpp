@@ -157,6 +157,10 @@ std::optional<ResourceUriParts> split_resource_uri(const std::string & uri) {
   return parts;
 }
 
+bool has_parent_segment(const std::string & path) {
+  return ("/" + path + "/").find("/../") != std::string::npos;
+}
+
 std::string extract_bulk_data_category(const std::string & path) {
   static const std::regex pattern(R"(/bulk-data/([^/]+))");
   std::smatch match;

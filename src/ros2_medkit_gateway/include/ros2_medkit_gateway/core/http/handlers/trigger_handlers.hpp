@@ -20,6 +20,7 @@
 
 #include <tl/expected.hpp>
 
+#include "ros2_medkit_gateway/core/http/entity_path_utils.hpp"
 #include "ros2_medkit_gateway/core/http/sse_client_tracker.hpp"
 #include "ros2_medkit_gateway/core/managers/trigger_manager.hpp"
 #include "ros2_medkit_gateway/dto/triggers.hpp"
@@ -31,12 +32,7 @@ namespace ros2_medkit_gateway {
 namespace handlers {
 
 /// Result of parsing a SOVD resource URI for triggers (includes areas)
-struct TriggerParsedResourceUri {
-  std::string entity_type;  // "areas", "apps", "components", or "functions"
-  std::string entity_id;
-  std::string collection;     // "data", "faults", "x-medkit-metrics", etc.
-  std::string resource_path;  // path within collection (may be empty)
-};
+using TriggerParsedResourceUri = ResourceUriParts;
 
 /**
  * @brief HTTP handlers for trigger CRUD and SSE streaming.

@@ -76,6 +76,9 @@ struct ResourceUriParts {
  */
 std::optional<ResourceUriParts> split_resource_uri(const std::string & uri);
 
+/// Whether a segment of the path is exactly "..". Pass the path percent-decoded.
+bool has_parent_segment(const std::string & path);
+
 /**
  * @brief Extract category from bulk-data URL
  *

@@ -225,3 +225,12 @@ TEST(SplitResourceUriTest, HandlesAVeryLongUri) {
   ASSERT_TRUE(parts.has_value());
   EXPECT_EQ(parts->resource_path, path);
 }
+
+TEST(HasParentSegmentTest, OnlyAWholeSegmentCounts) {
+  EXPECT_TRUE(has_parent_segment("/a/../b"));
+  EXPECT_TRUE(has_parent_segment("/a/.."));
+  EXPECT_TRUE(has_parent_segment("/.."));
+  EXPECT_TRUE(has_parent_segment(".."));
+  EXPECT_FALSE(has_parent_segment(""));
+  EXPECT_FALSE(has_parent_segment("/..foo/bar../a..b"));
+}
