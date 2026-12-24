@@ -48,6 +48,7 @@
 #include "ros2_medkit_gateway/core/models/thread_safe_entity_cache.hpp"
 #include "ros2_medkit_gateway/dto/bulkdata.hpp"
 #include "ros2_medkit_gateway/dto/entities.hpp"
+#include "ros2_medkit_gateway/http/client_json.hpp"
 #include "ros2_medkit_gateway/http/handlers/handler_support.hpp"
 
 using json = nlohmann::json;
@@ -947,6 +948,9 @@ BulkDataHandlers::upload(const http::TypedRequest & req, const http::MultipartBo
 
   json metadata = json::object();
   if (metadata_part && !metadata_part->content.empty()) {
+    if (auto refused = http::refuse_deep_json(metadata_part->content)) {
+      return tl::unexpected(std::move(*refused));
+    }
     auto parsed = json::parse(metadata_part->content, nullptr, false);
     if (parsed.is_discarded()) {
       return tl::unexpected(make_error(400, ERR_INVALID_PARAMETER, "Invalid JSON in 'metadata' field"));

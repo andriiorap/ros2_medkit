@@ -4299,6 +4299,9 @@ nested ``error`` envelope:
 ``error_code`` and ``message`` are always present. ``parameters`` is
 cause-specific and omitted when there is nothing to add.
 
+JSON in a request that nests deeper than 64 levels is refused with
+``400 invalid-request``.
+
 A vendor-specific failure carries a **fourth** key. The gateway rewrites
 ``error_code`` to the sentinel ``vendor-error`` and moves the real
 ``x-medkit-*`` code into ``vendor_code``, so a generic SOVD client sees a code

@@ -44,6 +44,7 @@
 #include "ros2_medkit_gateway/core/thread_pool_config.hpp"
 #include "ros2_medkit_gateway/dto/fault_triggers.hpp"
 #include "ros2_medkit_gateway/dto/sse_frames.hpp"
+#include "ros2_medkit_gateway/http/client_json.hpp"
 #include "ros2_medkit_gateway/http/detail/request_context.hpp"
 #include "ros2_medkit_gateway/http/detail/status_recorder.hpp"
 
@@ -783,6 +784,9 @@ void RESTServer::setup_routes() {
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
               const std::string & raw_body = req.raw_for_framework().body;
 #pragma GCC diagnostic pop
+              if (auto refused = http::refuse_deep_json(raw_body)) {
+                return tl::make_unexpected(std::move(*refused));
+              }
               nlohmann::json body;
               try {
                 body = nlohmann::json::parse(raw_body);
