@@ -576,6 +576,45 @@ TEST_F(ScriptHandlersErrorMappingTest, UploadRejectsWrongContentType) {
   EXPECT_EQ(result.error().code, ros2_medkit_gateway::ERR_INVALID_REQUEST);
 }
 
+TEST_F(ScriptHandlersErrorMappingTest, UploadRefusesDeeplyNestedMetadata) {
+  mock_provider_->succeed = true;
+
+  auto req = make_list_request("components", "ecu");
+  req.set_header("Content-Type", "multipart/form-data; boundary=----WebKitFormBoundary");
+
+  http::MultipartBody body;
+  httplib::MultipartFormData file_part;
+  file_part.name = "file";
+  file_part.filename = "diag.py";
+  file_part.content = "print('hello')";
+  body.parts.push_back(std::move(file_part));
+  httplib::MultipartFormData metadata_part;
+  metadata_part.name = "metadata";
+  metadata_part.content = std::string(100, '[') + std::string(100, ']');
+  body.parts.push_back(std::move(metadata_part));
+
+  http::TypedRequest typed(req);
+  auto result = handlers_->upload_script(typed, body);
+
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().http_status, 400);
+  EXPECT_EQ(result.error().code, ros2_medkit_gateway::ERR_INVALID_REQUEST);
+}
+
+TEST_F(ScriptHandlersErrorMappingTest, StartExecutionRefusesDeeplyNestedParameters) {
+  mock_provider_->succeed = true;
+
+  auto req = make_start_execution_request("components", "ecu", "test_script");
+  req.body = R"({"execution_type": "now", "parameters": )" + std::string(100, '[') + std::string(100, ']') + "}";
+
+  http::TypedRequest typed(req);
+  auto result = handlers_->start_execution(typed);
+
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().http_status, 400);
+  EXPECT_EQ(result.error().code, ros2_medkit_gateway::ERR_INVALID_REQUEST);
+}
+
 // @verifies REQ_INTEROP_044
 TEST_F(ScriptHandlersErrorMappingTest, StartExecutionReturns202WithLocation) {
   mock_provider_->succeed = true;

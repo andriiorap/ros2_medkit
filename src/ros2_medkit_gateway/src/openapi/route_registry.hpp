@@ -38,6 +38,7 @@
 #include "ros2_medkit_gateway/dto/json_writer.hpp"
 #include "ros2_medkit_gateway/dto/query.hpp"
 #include "ros2_medkit_gateway/http/alternate_status.hpp"
+#include "ros2_medkit_gateway/http/client_json.hpp"
 #include "ros2_medkit_gateway/http/detail/forward_response_scope.hpp"
 #include "ros2_medkit_gateway/http/detail/primitives.hpp"
 #include "ros2_medkit_gateway/http/response_types.hpp"
@@ -1146,6 +1147,9 @@ namespace detail {
 template <class TBody>
 inline tl::expected<TBody, ErrorInfo> parse_request_body(const httplib::Request & req) {
   static_assert(dto::is_dto_v<TBody>, "RouteRegistry typed body must be a DTO (dto_fields<T> specialization required)");
+  if (auto refused = http::refuse_deep_json(req.body)) {
+    return tl::make_unexpected(std::move(*refused));
+  }
   nlohmann::json parsed;
   try {
     if (req.body.empty()) {

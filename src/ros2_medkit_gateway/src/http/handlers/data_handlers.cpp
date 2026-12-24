@@ -43,6 +43,7 @@
 #include "ros2_medkit_gateway/core/types/type_schema_provider.hpp"
 #include "ros2_medkit_gateway/dto/json_reader.hpp"
 #include "ros2_medkit_gateway/dto/json_writer.hpp"
+#include "ros2_medkit_gateway/http/client_json.hpp"
 #include "ros2_medkit_gateway/http/handlers/handler_support.hpp"
 
 namespace ros2_medkit_gateway {
@@ -752,6 +753,10 @@ http::Result<dto::DataValue> DataHandlers::put_data_item(const http::TypedReques
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
   const std::string & raw_body = req.raw_for_framework().body;
 #pragma GCC diagnostic pop
+
+  if (auto refused = http::refuse_deep_json(raw_body)) {
+    return tl::make_unexpected(std::move(*refused));
+  }
 
   // Delegate to plugin DataProvider for plugin-owned entities.
   if (entity_info.is_plugin) {

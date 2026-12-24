@@ -27,6 +27,7 @@
 #include "ros2_medkit_gateway/core/resource_switches.hpp"
 #include "ros2_medkit_gateway/dto/contract.hpp"
 #include "ros2_medkit_gateway/dto/faults.hpp"
+#include "ros2_medkit_gateway/http/client_json.hpp"
 #include "ros2_medkit_gateway/http/typed_router.hpp"
 
 // -----------------------------------------------------------------------------
@@ -1776,4 +1777,49 @@ TEST_F(RouteRegistryTest, BodyExampleOnABodylessRouteIsReportedRatherThanMinting
 
   EXPECT_FALSE(registry_.to_openapi_paths()["/things"]["get"].contains("requestBody"));
   EXPECT_TRUE(has_error_mentioning(registry_, "body_example()"));
+}
+
+// =============================================================================
+// Request body nesting
+//
+// Copying or serializing a parsed body recurses once per level, so a body that
+// nests without a bound would overflow the stack of the request thread.
+// =============================================================================
+
+namespace {
+
+/// A valid seed DTO body whose ignored `extra` member holds `arrays` nested
+/// arrays, so the body nests `arrays + 1` levels deep.
+httplib::Request make_nested_body_request(size_t arrays) {
+  httplib::Request req;
+  req.body = R"({"value":1,"extra":)" + std::string(arrays, '[') + std::string(arrays, ']') + "}";
+  return req;
+}
+
+}  // namespace
+
+TEST(ParseRequestBodyTest, AcceptsABodyAtTheDepthLimit) {
+  const auto req = make_nested_body_request(ros2_medkit_gateway::kMaxPeerJsonDepth - 1);
+  const auto body = detail::parse_request_body<ros2_medkit_gateway::dto::RouteRegistryTestSeedDto>(req);
+  ASSERT_TRUE(body.has_value()) << body.error().message;
+  EXPECT_EQ(body->value, 1);
+}
+
+TEST(ParseRequestBodyTest, RefusesABodyPastTheDepthLimit) {
+  const auto req = make_nested_body_request(ros2_medkit_gateway::kMaxPeerJsonDepth);
+  const auto body = detail::parse_request_body<ros2_medkit_gateway::dto::RouteRegistryTestSeedDto>(req);
+  ASSERT_FALSE(body.has_value());
+  EXPECT_EQ(body.error().http_status, 400);
+  EXPECT_EQ(body.error().code, ros2_medkit_gateway::ERR_INVALID_REQUEST);
+}
+
+TEST(ParseRequestBodyTest, AcceptsMoreValuesThanAPeerMaySend) {
+  // A client may write a large array, such as an image. Only depth is bounded.
+  httplib::Request req;
+  req.body = R"({"value":1,"extra":[0)";
+  for (size_t i = 0; i < ros2_medkit_gateway::kMaxPeerJsonValues; ++i) {
+    req.body += ",0";
+  }
+  req.body += "]}";
+  EXPECT_TRUE(detail::parse_request_body<ros2_medkit_gateway::dto::RouteRegistryTestSeedDto>(req).has_value());
 }

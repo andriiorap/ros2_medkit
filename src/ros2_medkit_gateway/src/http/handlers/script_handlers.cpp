@@ -25,6 +25,7 @@
 
 #include "ros2_medkit_gateway/core/http/error_codes.hpp"
 #include "ros2_medkit_gateway/core/http/http_utils.hpp"
+#include "ros2_medkit_gateway/http/client_json.hpp"
 #include "ros2_medkit_gateway/http/handlers/handler_support.hpp"
 
 using json = nlohmann::json;
@@ -247,6 +248,9 @@ ScriptHandlers::upload_script(const http::TypedRequest & req, const http::Multip
 
   std::optional<json> metadata;
   if (metadata_part) {
+    if (auto refused = http::refuse_deep_json(metadata_part->content)) {
+      return tl::unexpected(std::move(*refused));
+    }
     try {
       metadata = json::parse(metadata_part->content);
     } catch (const json::parse_error &) {
@@ -413,6 +417,10 @@ ScriptHandlers::start_execution(const http::TypedRequest & req) {
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
   const auto & raw_req = req.raw_for_framework();
 #pragma GCC diagnostic pop
+
+  if (auto refused = http::refuse_deep_json(raw_req.body)) {
+    return tl::unexpected(std::move(*refused));
+  }
 
   json body;
   try {
