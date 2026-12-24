@@ -33,10 +33,11 @@ namespace {
 /// UUID hex string length (16 bytes = 32 hex characters).
 constexpr size_t kUuidHexLength = 32;
 
-/// Multiplier applied to max_age before force-evicting a non-terminal goal
-/// whose last_update has stopped advancing. Two times the normal expiry gives
-/// well-behaved action servers ample headroom to publish a terminal state
-/// while still bounding tracked_goals_ when an action server crashes.
+/// Multiplier applied to max_age before a non-terminal goal whose last_update
+/// has stopped advancing is checked against its action server. It is evicted
+/// only when the server is gone or no longer lists it: a goal that executes
+/// for hours publishes no status in between. This bounds tracked_goals_ when
+/// an action server crashes.
 constexpr int kStuckGoalAgeMultiplier = 2;
 
 bool is_terminal_status(ActionGoalStatus status) {
@@ -503,16 +504,16 @@ void OperationManager::update_goal_feedback(const std::string & goal_id, const j
 void OperationManager::cleanup_old_goals(std::chrono::seconds max_age) {
   std::set<std::string> actions_to_check;
   // Goals whose status never reached a terminal state but whose last_update
-  // has frozen for an excessive period (e.g. action server crashed). Collected
-  // under the mutex and logged after release to avoid holding the lock across
-  // RCLCPP_WARN, which can take a non-trivial amount of time.
+  // has frozen for an excessive period: executing for long, or their action
+  // server crashed. The transport is asked which, and the evictions are
+  // logged, without holding the mutex.
+  std::vector<std::pair<std::string, std::string>> silent_goals;  // goal id, action path
   std::vector<std::pair<std::string, ActionGoalStatus>> stuck_evictions;
+  const auto now = std::chrono::system_clock::now();
+  const auto stuck_age = max_age * kStuckGoalAgeMultiplier;
 
   {
     std::lock_guard<std::mutex> lock(goals_mutex_);
-    auto now = std::chrono::system_clock::now();
-    const auto stuck_age = max_age * kStuckGoalAgeMultiplier;
-
     for (auto it = tracked_goals_.begin(); it != tracked_goals_.end();) {
       const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - it->second.last_update);
 
@@ -523,22 +524,33 @@ void OperationManager::cleanup_old_goals(std::chrono::seconds max_age) {
           continue;
         }
       } else if (age > stuck_age) {
-        // Non-terminal goal that has gone silent past 2x max_age - assume
-        // the action server crashed without publishing a terminal state.
-        // Force-evict to keep tracked_goals_ bounded.
-        stuck_evictions.emplace_back(it->first, it->second.status);
-        actions_to_check.insert(it->second.action_path);
-        it = tracked_goals_.erase(it);
-        continue;
+        silent_goals.emplace_back(it->first, it->second.action_path);
       }
       ++it;
     }
   }
 
+  for (const auto & [goal_id, action_path] : silent_goals) {
+    if (action_transport_ && action_transport_->server_holds_goal(action_path, goal_id)) {
+      continue;
+    }
+    std::lock_guard<std::mutex> lock(goals_mutex_);
+    auto it = tracked_goals_.find(goal_id);
+    // A status may have arrived since the goal was collected.
+    if (it == tracked_goals_.end() || is_terminal_status(it->second.status) ||
+        now - it->second.last_update <= stuck_age) {
+      continue;
+    }
+    stuck_evictions.emplace_back(goal_id, it->second.status);
+    actions_to_check.insert(action_path);
+    tracked_goals_.erase(it);
+  }
+
   for (const auto & [goal_id, status] : stuck_evictions) {
     std::ostringstream msg;
     msg << "Evicting stuck action goal '" << goal_id << "' (status=" << action_status_to_string(status)
-        << ") - last_update older than " << kStuckGoalAgeMultiplier << "x max_age";
+        << ") - the action server no longer holds it, last_update older than " << kStuckGoalAgeMultiplier
+        << "x max_age";
     emit_log(kLogLevelWarn, msg.str());
   }
 
