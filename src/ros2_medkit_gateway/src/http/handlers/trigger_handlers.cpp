@@ -519,6 +519,15 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
         make_error(404, ERR_RESOURCE_NOT_FOUND, "Trigger expired or inactive", json{{"trigger_id", trigger_id}}));
   }
 
+  // From here the stream holds the trigger, so an event that fires before the
+  // first read reaches it even if the trigger is one-shot and gone by then.
+  const auto header = req.header("Last-Event-ID");
+  auto start = trigger_mgr_.open_stream(trigger_id, header);
+  if (!start) {
+    return tl::unexpected(
+        make_error(404, ERR_RESOURCE_NOT_FOUND, "Trigger not found", json{{"trigger_id", trigger_id}}));
+  }
+
   if (!client_tracker_->try_connect()) {
     return tl::unexpected(make_error(503, ERR_SERVICE_UNAVAILABLE, "Maximum SSE client limit reached"));
   }
@@ -542,21 +551,17 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
   // id-only block (no event fires in an EventSource), so a quiet trigger
   // still leaves it a cursor to reconnect with.
   std::string opening_frame;
-  uint64_t cursor = 0;
-  const auto header = req.header("Last-Event-ID");
-  if (auto start = mgr.open_stream(trigger_id, header)) {
-    cursor = start->cursor;
-    if (!header) {
-      opening_frame = "id: " + std::to_string(cursor) + "\n\n";
-    } else if (start->unknown_id) {
-      opening_frame = "data: " +
-                      TriggerManager::events_lost_frame(
-                          "Events may have been lost: Last-Event-ID '" + *header +
-                          "' is not an event of this trigger in this gateway run (the gateway restarted, or the "
-                          "trigger was created again). Re-read the resource for its current value.")
-                          .dump() +
-                      "\n\n";
-    }
+  const uint64_t start_cursor = start->cursor;
+  if (!header) {
+    opening_frame = "id: " + std::to_string(start_cursor) + "\n\n";
+  } else if (start->unknown_id) {
+    opening_frame = "data: " +
+                    TriggerManager::events_lost_frame(
+                        "Events may have been lost: Last-Event-ID '" + *header +
+                        "' is not an event of this trigger in this gateway run (the gateway restarted, or the "
+                        "trigger was created again). Re-read the resource for its current value.")
+                        .dump() +
+                    "\n\n";
   }
 
   // The SseStream's next_event closure is invoked once per cpp-httplib chunked
@@ -572,12 +577,9 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
   });
 
   http::SseStream stream;
-  stream.next_event = [&mgr, tid = trigger_id, tracker_guard, opening_frame = std::move(opening_frame), cursor,
+  stream.next_event = [&mgr, tid = trigger_id, trigger = std::move(start->trigger), tracker_guard,
+                       opening_frame = std::move(opening_frame), cursor = start_cursor,
                        tls_fd = req.tls_socket_fd()](httplib::DataSink & sink) mutable -> bool {
-    if (!mgr.is_active(tid)) {
-      return false;
-    }
-
     if (!opening_frame.empty()) {
       if (!sink.write(opening_frame.data(), opening_frame.size())) {
         return false;
@@ -598,7 +600,7 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
       if (left.count() <= 0) {
         break;
       }
-      woken = mgr.wait_for_stream_event(tid, cursor, std::min(left, kDisconnectCheck));
+      woken = mgr.wait_for_stream_event(trigger, cursor, std::min(left, kDisconnectCheck));
       if (woken) {
         break;
       }
@@ -607,27 +609,25 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
       }
     }
 
-    if (!mgr.is_active(tid)) {
-      return false;
-    }
+    // Asked before the read: nothing fires on an inactive trigger, so the read
+    // below then has its last events. A one-shot trigger is inactive once it
+    // fired, and its event is still sent before the stream ends.
+    const bool active = mgr.is_active(tid);
 
-    if (!woken) {
+    if (!woken && active) {
       // Timeout - send keepalive. The return value of sink.write doubles as the
       // "keep streaming" signal: write failure means the client disconnected,
       // so the closure terminates the stream.
       return sink.write(":keepalive\n\n", 12);
     }
 
-    auto read = mgr.read_stream_events(tid, cursor);
-    if (!read) {
-      return false;
-    }
+    const auto read = TriggerManager::read_stream_events(trigger, cursor);
     // Events the log dropped before this stream read them. No id: a lost
     // frame does not move the client's cursor.
-    if (read->lost > 0) {
+    if (read.lost > 0) {
       const std::string frame =
           "data: " +
-          TriggerManager::events_lost_frame(std::to_string(read->lost) + " event(s) lost: more fired than the " +
+          TriggerManager::events_lost_frame(std::to_string(read.lost) + " event(s) lost: more fired than the " +
                                             std::to_string(TriggerManager::kMaxPendingEventsPerTrigger) +
                                             " the trigger's log holds before the client read them.")
               .dump() +
@@ -636,7 +636,7 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
         return false;
       }
     }
-    for (const auto & event : read->events) {
+    for (const auto & event : read.events) {
       std::string frame = "id: " + std::to_string(event.id) + "\n" + "data: " + event.frame.dump() + "\n\n";
       if (!sink.write(frame.c_str(), frame.size())) {
         return false;
@@ -645,9 +645,9 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
       // events already sent unmarked, or the next stream without
       // Last-Event-ID gets them again.
       cursor = event.id;
-      mgr.mark_delivered(tid, cursor);
+      TriggerManager::mark_delivered(trigger, cursor);
     }
-    return true;
+    return active;
   };
 
   return stream;

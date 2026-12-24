@@ -689,9 +689,14 @@ bool TriggerManager::wait_for_stream_event(const std::string & trigger_id, uint6
   if (!state) {
     return true;  // Already removed - signal caller to stop
   }
-  std::unique_lock<std::mutex> sub_lock(state->mtx);
-  return state->cv.wait_for(sub_lock, timeout, [&]() {
-    return state->newest_stream_id != cursor || !state->active.load() || shutdown_flag_.load();
+  return wait_for_stream_event(state, cursor, timeout);
+}
+
+bool TriggerManager::wait_for_stream_event(const StreamHandle & trigger, uint64_t cursor,
+                                           std::chrono::milliseconds timeout) {
+  std::unique_lock<std::mutex> sub_lock(trigger->mtx);
+  return trigger->cv.wait_for(sub_lock, timeout, [&]() {
+    return trigger->newest_stream_id != cursor || !trigger->active.load() || shutdown_flag_.load();
   });
 }
 
@@ -800,13 +805,17 @@ std::optional<TriggerManager::StreamRead> TriggerManager::read_stream_events(con
   if (!state) {
     return std::nullopt;
   }
-  std::lock_guard<std::mutex> sub_lock(state->mtx);
+  return read_stream_events(state, cursor);
+}
+
+TriggerManager::StreamRead TriggerManager::read_stream_events(const StreamHandle & trigger, uint64_t cursor) {
+  std::lock_guard<std::mutex> sub_lock(trigger->mtx);
   StreamRead read;
   // Ids are consecutive: the cursor is unread events below the newest.
-  const uint64_t unread = state->newest_stream_id - cursor;
-  const uint64_t held = std::min<uint64_t>(unread, state->events.size());
+  const uint64_t unread = trigger->newest_stream_id - cursor;
+  const uint64_t held = std::min<uint64_t>(unread, trigger->events.size());
   read.lost = unread - held;
-  for (auto it = state->events.end() - static_cast<std::ptrdiff_t>(held); it != state->events.end(); ++it) {
+  for (auto it = trigger->events.end() - static_cast<std::ptrdiff_t>(held); it != trigger->events.end(); ++it) {
     read.events.push_back(*it);
   }
   return read;
@@ -817,27 +826,32 @@ std::optional<TriggerManager::StreamCursorRange> TriggerManager::stream_cursor_r
   if (!state) {
     return std::nullopt;
   }
-  std::lock_guard<std::mutex> sub_lock(state->mtx);
-  const uint64_t lowest = state->newest_stream_id - state->events.size();
-  return StreamCursorRange{state->first_stream_cursor, lowest, state->newest_stream_id, state->delivered_stream_id};
+  return cursor_range(*state);
+}
+
+TriggerManager::StreamCursorRange TriggerManager::cursor_range(TriggerState & state) {
+  std::lock_guard<std::mutex> sub_lock(state.mtx);
+  const uint64_t lowest = state.newest_stream_id - state.events.size();
+  return StreamCursorRange{state.first_stream_cursor, lowest, state.newest_stream_id, state.delivered_stream_id};
 }
 
 std::optional<TriggerManager::StreamStart>
 TriggerManager::open_stream(const std::string & trigger_id, const std::optional<std::string> & last_event_id) {
-  auto range = stream_cursor_range(trigger_id);
-  if (!range) {
+  auto state = find_state(trigger_id);
+  if (!state) {
     return std::nullopt;
   }
+  const auto range = cursor_range(*state);
   // No clamp to `lowest`: read_stream_events counts the events after the
   // cursor that the log dropped and reports them as lost.
   if (!last_event_id) {
-    return StreamStart{range->delivered, false};
+    return StreamStart{std::move(state), range.delivered, false};
   }
   const uint64_t resume_at = parse_last_event_id(*last_event_id);
-  if (resume_at < range->first || resume_at > range->newest) {
-    return StreamStart{range->newest, true};
+  if (resume_at < range.first || resume_at > range.newest) {
+    return StreamStart{std::move(state), range.newest, true};
   }
-  return StreamStart{resume_at, false};
+  return StreamStart{std::move(state), resume_at, false};
 }
 
 void TriggerManager::mark_delivered(const std::string & trigger_id, uint64_t id) {
@@ -845,8 +859,12 @@ void TriggerManager::mark_delivered(const std::string & trigger_id, uint64_t id)
   if (!state) {
     return;
   }
-  std::lock_guard<std::mutex> sub_lock(state->mtx);
-  state->delivered_stream_id = std::max(state->delivered_stream_id, id);
+  mark_delivered(state, id);
+}
+
+void TriggerManager::mark_delivered(const StreamHandle & trigger, uint64_t id) {
+  std::lock_guard<std::mutex> sub_lock(trigger->mtx);
+  trigger->delivered_stream_id = std::max(trigger->delivered_stream_id, id);
 }
 
 std::optional<uint64_t> TriggerManager::newest_stream_id(const std::string & trigger_id) {

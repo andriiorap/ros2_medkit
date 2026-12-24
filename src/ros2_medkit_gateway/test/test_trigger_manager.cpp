@@ -388,6 +388,26 @@ TEST_F(TriggerManagerTest, EveryReaderGetsEveryEvent) {
   EXPECT_FALSE(manager_->wait_for_stream_event(created->id, cursor + 2, std::chrono::milliseconds(0)));
 }
 
+// Firing removes a one-shot trigger. A stream opened before that still reads its event.
+TEST_F(TriggerManagerTest, OpenStreamReadsTheEventOfAFiredOneShotTrigger) {
+  auto created = manager_->create(make_request("sensor", "OnChange"));
+  ASSERT_TRUE(created.has_value());
+  auto start = manager_->open_stream(created->id, std::nullopt);
+  ASSERT_TRUE(start.has_value());
+
+  notifier_.notify("data", SovdEntityType::APP, "sensor", "/temperature", json(1.0));
+  notifier_.shutdown();
+
+  ASSERT_FALSE(manager_->is_active(created->id));
+  ASSERT_FALSE(manager_->read_stream_events(created->id, start->cursor).has_value());
+
+  EXPECT_TRUE(manager_->wait_for_stream_event(start->trigger, start->cursor, std::chrono::milliseconds(0)));
+  const auto read = TriggerManager::read_stream_events(start->trigger, start->cursor);
+  ASSERT_EQ(read.events.size(), 1u);
+  EXPECT_EQ(read.events[0].frame.at("payload"), json(1.0));
+  EXPECT_FALSE(manager_->open_stream(created->id, std::nullopt).has_value());
+}
+
 // A trigger in another run (or another trigger) starts at an unrelated point,
 // so an earlier run's cursor is not this stream's newest id.
 TEST_F(TriggerManagerTest, EachTriggerStartsItsStreamIdsAtARandomPoint) {

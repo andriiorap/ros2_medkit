@@ -3512,7 +3512,8 @@ Trigger Events (SSE Stream)
    connection, so anything that ends or resets the trigger takes them with
    it. Known cases: past 100, the oldest is discarded (a stream that had not
    read it sends an events-lost frame with the count); a single-shot
-   trigger terminates on firing, after which its stream answers ``404``; the
+   trigger terminates on firing: a stream that is open then gets the event
+   and closes, and a stream opened later answers ``404``; the
    ``lifetime`` expiring discards the trigger's whole state; deleting the
    trigger, or restarting the gateway, does the same. Restart loses the
    events even for a ``persistent`` trigger - persistence stores the trigger
