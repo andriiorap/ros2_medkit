@@ -35,14 +35,11 @@ namespace http {
 /// Only the depth is bounded. The number of values is not: a client may write
 /// a large array (an image, a point cloud), and the body size limit covers it.
 inline std::optional<ErrorInfo> refuse_deep_json(const std::string & text) {
-  if (judge_peer_json(text, kMaxPeerJsonDepth, std::numeric_limits<size_t>::max()) == PeerJsonShape::kAcceptable) {
+  const auto shape = judge_peer_json(text, kMaxPeerJsonDepth, std::numeric_limits<size_t>::max());
+  if (shape == PeerJsonShape::kAcceptable) {
     return std::nullopt;
   }
-  ErrorInfo info;
-  info.code = ERR_INVALID_REQUEST;
-  info.message = "JSON nests deeper than " + std::to_string(kMaxPeerJsonDepth) + " levels";
-  info.http_status = 400;
-  return info;
+  return ErrorInfo{ERR_INVALID_REQUEST, "JSON " + describe_peer_json_shape(shape), 400, nlohmann::json::object()};
 }
 
 }  // namespace http
