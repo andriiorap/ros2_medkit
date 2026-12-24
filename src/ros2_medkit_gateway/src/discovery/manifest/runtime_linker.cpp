@@ -149,6 +149,8 @@ LinkingResult RuntimeLinker::link(const std::vector<App> & manifest_apps, const 
       continue;
     }
     const auto & binding = manifest_app.ros_binding.value();
+    // Ordered by FQN for deterministic selection, one entry per node
+    std::map<std::string, const App *> by_fqn;
     for (const auto & rt_app : runtime_apps) {
       if (!rt_app.bound_fqn.has_value()) {
         continue;
@@ -156,18 +158,12 @@ LinkingResult RuntimeLinker::link(const std::vector<App> & manifest_apps, const 
       const auto & fqn = rt_app.bound_fqn.value();
       if (matches_binding(binding, fqn, extract_node_name(fqn), extract_namespace(fqn)) ||
           (!binding.topic_namespace.empty() && matches_topic_namespace(binding.topic_namespace, rt_app))) {
-        candidates[i].push_back(&rt_app);
+        by_fqn.emplace(fqn, &rt_app);
       }
     }
-    // Sort by FQN for deterministic selection, one entry per node
-    std::stable_sort(candidates[i].begin(), candidates[i].end(), [](const App * a, const App * b) {
-      return a->bound_fqn.value() < b->bound_fqn.value();
-    });
-    candidates[i].erase(std::unique(candidates[i].begin(), candidates[i].end(),
-                                    [](const App * a, const App * b) {
-                                      return a->bound_fqn.value() == b->bound_fqn.value();
-                                    }),
-                        candidates[i].end());
+    for (const auto & entry : by_fqn) {
+      candidates[i].push_back(entry.second);
+    }
   }
 
   const std::vector<const App *> bound = assign_nodes(candidates);
