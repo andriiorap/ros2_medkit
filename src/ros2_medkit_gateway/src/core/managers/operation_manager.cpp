@@ -19,9 +19,10 @@
 #include <chrono>
 #include <iomanip>
 #include <random>
-#include <regex>
 #include <set>
 #include <sstream>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "ros2_medkit_gateway/core/resource_change_notifier.hpp"
@@ -93,8 +94,25 @@ void OperationManager::set_notifier(ResourceChangeNotifier * notifier) {
 }
 
 bool OperationManager::is_valid_message_type(const std::string & type) {
-  static const std::regex type_regex(R"(^[a-zA-Z_][a-zA-Z0-9_]*/(srv|action|msg)/[a-zA-Z_][a-zA-Z0-9_]*$)");
-  return std::regex_match(type, type_regex);
+  // <package>/<srv|action|msg>/<Name>. Scanned by hand: the type can come from a
+  // request body at any length, and std::regex may recurse once per character.
+  const auto is_identifier = [](std::string_view text) {
+    const auto is_letter = [](char c) {
+      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+    };
+    return !text.empty() && is_letter(text.front()) && std::all_of(text.begin(), text.end(), [&](char c) {
+      return is_letter(c) || (c >= '0' && c <= '9');
+    });
+  };
+  const std::string_view view = type;
+  const size_t kind_begin = view.find('/');
+  const size_t kind_end = kind_begin == std::string_view::npos ? kind_begin : view.find('/', kind_begin + 1);
+  if (kind_end == std::string_view::npos) {
+    return false;
+  }
+  const std::string_view kind = view.substr(kind_begin + 1, kind_end - kind_begin - 1);
+  return (kind == "srv" || kind == "action" || kind == "msg") && is_identifier(view.substr(0, kind_begin)) &&
+         is_identifier(view.substr(kind_end + 1));
 }
 
 bool OperationManager::is_service_type(const std::string & type) {

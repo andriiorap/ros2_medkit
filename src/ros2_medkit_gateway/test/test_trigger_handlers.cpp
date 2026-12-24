@@ -87,6 +87,10 @@ TEST(TriggerParseResourceUriTest, InvalidMalformedUri) {
   EXPECT_FALSE(result.has_value());
 }
 
+TEST(TriggerParseResourceUriTest, UnknownEntityTypeRejected) {
+  EXPECT_FALSE(TriggerHandlers::parse_resource_uri("/api/v1/updates/pkg/status").has_value());
+}
+
 TEST(TriggerParseResourceUriTest, EmptyUri) {
   auto result = TriggerHandlers::parse_resource_uri("");
   EXPECT_FALSE(result.has_value());

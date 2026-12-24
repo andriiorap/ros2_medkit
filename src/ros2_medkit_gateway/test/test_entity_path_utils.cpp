@@ -183,3 +183,45 @@ TEST(EntityPathUtilsTest, ParseNestedSubareaWithBulkData) {
   EXPECT_TRUE(info->is_nested);
   EXPECT_EQ(info->resource_path, "/bulk-data/snapshots/snap-001");
 }
+
+// ==================== split_resource_uri tests ====================
+
+TEST(SplitResourceUriTest, SplitsSegmentsAndKeepsThePathRaw) {
+  const auto parts = split_resource_uri("/api/v1/apps/motor/data/a%20b/c");
+  ASSERT_TRUE(parts.has_value());
+  EXPECT_EQ(parts->entity_type, "apps");
+  EXPECT_EQ(parts->entity_id, "motor");
+  EXPECT_EQ(parts->collection, "data");
+  EXPECT_EQ(parts->resource_path, "/a%20b/c");
+}
+
+TEST(SplitResourceUriTest, PathIsOptional) {
+  const auto collection = split_resource_uri("/api/v1/apps/motor/faults");
+  ASSERT_TRUE(collection.has_value());
+  EXPECT_EQ(collection->collection, "faults");
+  EXPECT_EQ(collection->resource_path, "");
+
+  const auto trailing_slash = split_resource_uri("/api/v1/apps/motor/faults/");
+  ASSERT_TRUE(trailing_slash.has_value());
+  EXPECT_EQ(trailing_slash->resource_path, "/");
+}
+
+TEST(SplitResourceUriTest, RefusesMissingOrEmptySegments) {
+  for (const char * uri : {"", "/", "/api/v1/", "/api/v1/apps", "/api/v1/apps/", "/api/v1/apps/motor",
+                           "/api/v1/apps/motor/", "/api/v1/apps//data", "/api/v1//motor/data", "/api/v1/apps/motor//x",
+                           "/api/v2/apps/motor/data", "x/api/v1/apps/motor/data"}) {
+    EXPECT_FALSE(split_resource_uri(uri).has_value()) << uri;
+  }
+}
+
+TEST(SplitResourceUriTest, RefusesALineBreakInThePath) {
+  EXPECT_FALSE(split_resource_uri("/api/v1/apps/motor/data/a\nb").has_value());
+  EXPECT_FALSE(split_resource_uri("/api/v1/apps/motor/data/a\rb").has_value());
+}
+
+TEST(SplitResourceUriTest, HandlesAVeryLongUri) {
+  const std::string path = "/" + std::string(4 * 1024 * 1024, 'a');
+  const auto parts = split_resource_uri("/api/v1/apps/motor/data" + path);
+  ASSERT_TRUE(parts.has_value());
+  EXPECT_EQ(parts->resource_path, path);
+}

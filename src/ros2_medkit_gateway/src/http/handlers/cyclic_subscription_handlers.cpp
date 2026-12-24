@@ -15,7 +15,6 @@
 #include "ros2_medkit_gateway/http/handlers/cyclic_subscription_handlers.hpp"
 #include "ros2_medkit_gateway/core/logging.hpp"
 
-#include <regex>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -23,6 +22,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "ros2_medkit_gateway/core/http/entity_path_utils.hpp"
 #include "ros2_medkit_gateway/core/http/error_codes.hpp"
 #include "ros2_medkit_gateway/core/http/http_utils.hpp"
 #include "ros2_medkit_gateway/core/models/entity_types.hpp"
@@ -487,15 +487,15 @@ std::string CyclicSubscriptionHandlers::extract_entity_type(const std::string & 
 tl::expected<ParsedResourceUri, std::string>
 CyclicSubscriptionHandlers::parse_resource_uri(const std::string & resource) {
   // Try entity-scoped format first: /api/v1/{entity_type}/{entity_id}/{collection}[/{resource_path}]
-  static const std::regex entity_regex(R"(^/api/v1/(apps|components|functions)/([^/]+)/([^/]+)(/.*)?$)");
-  std::smatch match;
-  if (std::regex_match(resource, match, entity_regex)) {
+  auto parts = split_resource_uri(resource);
+  if (parts &&
+      (parts->entity_type == "apps" || parts->entity_type == "components" || parts->entity_type == "functions")) {
     ParsedResourceUri parsed;
-    parsed.entity_type = match[1].str();
-    parsed.entity_id = match[2].str();
-    parsed.collection = match[3].str();
+    parsed.entity_type = std::move(parts->entity_type);
+    parsed.entity_id = std::move(parts->entity_id);
+    parsed.collection = std::move(parts->collection);
     // Decoded as the GET path is, so a subscription reads the item GET reads. Before the '..' check.
-    parsed.resource_path = match[4].matched ? httplib::detail::decode_url(match[4].str(), false) : "";
+    parsed.resource_path = httplib::detail::decode_url(parts->resource_path, false);
 
     // Security: reject '..' as a path segment (not as substring of e.g. '/..foo')
     if (!parsed.resource_path.empty()) {
@@ -515,13 +515,12 @@ CyclicSubscriptionHandlers::parse_resource_uri(const std::string & resource) {
   }
 
   // Try server-level update status: /api/v1/updates/{update-package-id}/status
-  static const std::regex update_status_regex(R"(^/api/v1/updates/([^/]+)/status$)");
-  if (std::regex_match(resource, match, update_status_regex)) {
+  if (parts && parts->entity_type == "updates" && parts->collection == "status" && parts->resource_path.empty()) {
     ParsedResourceUri parsed;
     parsed.entity_type = "";  // server-level, no entity
     parsed.entity_id = "";
     parsed.collection = "updates";
-    parsed.resource_path = httplib::detail::decode_url(match[1].str(), false);  // update package ID
+    parsed.resource_path = httplib::detail::decode_url(parts->entity_id, false);  // update package ID
     return parsed;
   }
 

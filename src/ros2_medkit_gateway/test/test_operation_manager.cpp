@@ -107,6 +107,17 @@ TEST_F(TestOperationManager, test_is_valid_message_type_invalid) {
   EXPECT_FALSE(OperationManager::is_valid_message_type("/srv/Type"));
   EXPECT_FALSE(OperationManager::is_valid_message_type("123package/srv/Type"));
   EXPECT_FALSE(OperationManager::is_valid_message_type("package/srv/"));
+  EXPECT_FALSE(OperationManager::is_valid_message_type("package/srv/1Type"));
+  EXPECT_FALSE(OperationManager::is_valid_message_type("package/srv/Type/Extra"));
+  EXPECT_FALSE(OperationManager::is_valid_message_type("package/srv/Type\n"));
+  EXPECT_FALSE(OperationManager::is_valid_message_type("pack-age/srv/Type"));
+}
+
+TEST_F(TestOperationManager, test_is_valid_message_type_very_long) {
+  // The type can come from a request body, so its length is up to the client.
+  const std::string name(4 * 1024 * 1024, 'a');
+  EXPECT_TRUE(OperationManager::is_valid_message_type("package/srv/" + name));
+  EXPECT_FALSE(OperationManager::is_valid_message_type("package/srv/" + name + "-"));
 }
 
 TEST_F(TestOperationManager, test_is_service_type) {

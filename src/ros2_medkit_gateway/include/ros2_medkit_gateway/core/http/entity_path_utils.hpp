@@ -53,6 +53,29 @@ struct EntityPathInfo {
  */
 std::optional<EntityPathInfo> parse_entity_path(const std::string & request_path);
 
+/// The segments of a resource URI: /api/v1/{entity_type}/{entity_id}/{collection}[/{path}]
+struct ResourceUriParts {
+  std::string entity_type;    ///< First segment, whatever it is (e.g., "apps")
+  std::string entity_id;      ///< Second segment (e.g., "motor_controller")
+  std::string collection;     ///< Third segment (e.g., "data")
+  std::string resource_path;  ///< Remainder with its leading '/', or empty
+};
+
+/**
+ * @brief Split the resource URI of a trigger or subscription into segments
+ *
+ * The URI comes from a request body, so it can be as long as the body limit
+ * allows. It is split by hand because std::regex may recurse once per
+ * character and overflow the stack on a long one.
+ *
+ * Nothing is percent-decoded, and the caller checks the entity type.
+ *
+ * @param uri Resource URI (e.g., "/api/v1/apps/motor/data/speed")
+ * @return The segments, or std::nullopt when one of the first three is missing
+ *         or empty, or the path holds a line break
+ */
+std::optional<ResourceUriParts> split_resource_uri(const std::string & uri);
+
 /**
  * @brief Extract category from bulk-data URL
  *
