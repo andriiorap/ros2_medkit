@@ -43,41 +43,35 @@ constexpr uint8_t kLevelError = 40;
 constexpr uint8_t kLevelFatal = 50;
 
 /// The loggers a set of node FQNs covers. The same rule as
-/// LogManager::logger_matches() for each FQN, at the cost of a hash lookup per
-/// logger (per segment with prefix match) instead of a scan of every FQN.
+/// LogManager::logger_matches() for each FQN, at the cost of one hash lookup
+/// per logger for exact names. A prefix match also compares each prefix, and
+/// callers pass one FQN for it.
 class LoggerSet {
  public:
-  LoggerSet(const std::vector<std::string> & node_fqns, bool prefix_match) : prefix_match_(prefix_match) {
+  LoggerSet(const std::vector<std::string> & node_fqns, bool prefix_match) {
     for (const auto & fqn : node_fqns) {
-      std::string name = LogManager::normalize_fqn(fqn);
-      slash_names_.insert(name);
-      std::replace(name.begin(), name.end(), '/', '.');
-      dot_names_.insert(std::move(name));
+      const std::string name = LogManager::normalize_fqn(fqn);
+      std::string dot_name = name;
+      std::replace(dot_name.begin(), dot_name.end(), '/', '.');
+      if (prefix_match) {
+        prefixes_.push_back(name + "/");
+        prefixes_.push_back(dot_name + ".");
+      }
+      names_.insert(name);
+      names_.insert(std::move(dot_name));
     }
   }
 
   bool covers(const std::string & logger_name) const {
-    if (slash_names_.count(logger_name) > 0 || dot_names_.count(logger_name) > 0) {
-      return true;
-    }
-    if (!prefix_match_) {
-      return false;
-    }
-    // A prefix covers only whole segments, so it ends right before a separator.
-    for (size_t end = logger_name.find_first_of("/."); end != std::string::npos;
-         end = logger_name.find_first_of("/.", end + 1)) {
-      const auto & names = logger_name[end] == '/' ? slash_names_ : dot_names_;
-      if (names.count(logger_name.substr(0, end)) > 0) {
-        return true;
-      }
-    }
-    return false;
+    return names_.count(logger_name) > 0 ||
+           std::any_of(prefixes_.begin(), prefixes_.end(), [&logger_name](const std::string & prefix) {
+             return logger_name.rfind(prefix, 0) == 0;
+           });
   }
 
  private:
-  bool prefix_match_;
-  std::unordered_set<std::string> slash_names_;
-  std::unordered_set<std::string> dot_names_;
+  std::unordered_set<std::string> names_;
+  std::vector<std::string> prefixes_;
 };
 
 }  // namespace
