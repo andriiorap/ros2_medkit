@@ -223,8 +223,9 @@ void TopicBeaconPlugin::on_beacon(const ros2_medkit_msgs::msg::MedkitDiscoveryHi
   hint.process_id = msg->process_id;
   hint.process_name = msg->process_name;
   hint.hostname = msg->hostname;
-  // Use message stamp for TTL if non-zero; otherwise fall back to steady_clock::now().
-  if (msg->stamp.sec != 0 || msg->stamp.nanosec != 0) {
+  // Use message stamp for TTL if set; otherwise fall back to steady_clock::now(). A negative stamp counts as
+  // not set: rclcpp::Time throws on one, and an exception here stops the executor that runs the gateway.
+  if (msg->stamp.sec > 0 || (msg->stamp.sec == 0 && msg->stamp.nanosec != 0)) {
     // Node time: the system clock, or simulation time when the gateway runs with use_sim_time.
     auto now = ctx_->node()->now();
     auto msg_age = now - rclcpp::Time(msg->stamp.sec, msg->stamp.nanosec, now.get_clock_type());

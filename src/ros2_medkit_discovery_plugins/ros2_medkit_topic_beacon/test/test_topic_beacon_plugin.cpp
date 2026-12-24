@@ -294,6 +294,20 @@ TEST_F(TopicBeaconPluginTest, SystemTimeStampIsAgedAgainstNodeClock) {
   EXPECT_EQ(stored_old->status, BeaconHintStore::HintStatus::STALE);
 }
 
+TEST_F(TopicBeaconPluginTest, NegativeStampCountsAsNotSet) {
+  // rclcpp::Time throws on a negative stamp. The exception would leave the subscription callback.
+  auto msg = make_hint("negative_stamp");
+  msg.stamp.sec = -1;
+  publisher_->publish(msg);
+  ASSERT_TRUE(spin_until([this] {
+    return plugin_->store().get("negative_stamp").has_value();
+  }));
+
+  auto stored = plugin_->store().get("negative_stamp");
+  ASSERT_TRUE(stored.has_value());
+  EXPECT_EQ(stored->status, BeaconHintStore::HintStatus::ACTIVE);
+}
+
 TEST_F(TopicBeaconPluginTest, IntrospectReturnsCorrectResult) {
   // Populate store directly
   BeaconHint hint;
