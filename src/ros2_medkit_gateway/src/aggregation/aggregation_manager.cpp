@@ -197,7 +197,7 @@ bool is_valid_peer_url(const std::string & url) {
   }
 
   // Resolve the host to check the actual address
-  struct addrinfo hints{};
+  struct addrinfo hints {};
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
   hints.ai_flags = AI_NUMERICHOST;  // Try numeric first (fast, no DNS)
