@@ -187,13 +187,14 @@ tl::expected<OpcuaValue, std::string> parse_coerce_validate(const nlohmann::json
   }
 
   if (entry.has_range()) {
-    double v = std::visit(
-        [](auto && x) -> double {
+    // long double: a double would round an integer past 2^53, and one just above max_value would pass.
+    const long double v = std::visit(
+        [](auto && x) -> long double {
           using T = std::decay_t<decltype(x)>;
           if constexpr (std::is_arithmetic_v<T>) {
-            return static_cast<double>(x);
+            return static_cast<long double>(x);
           }
-          return 0.0;
+          return 0.0L;
         },
         val);
     if (v < *entry.min_value || v > *entry.max_value) {

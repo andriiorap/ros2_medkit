@@ -372,6 +372,18 @@ TEST_F(OpcuaClientReconnect, WriteReachesADoubleNode) {
   ASSERT_TRUE(written.has_value()) << written.error().message;
   EXPECT_EQ(client_.read_value(setpoint).value, OpcuaValue{0.1});
 }
+
+TEST_F(OpcuaClientReconnect, WriteRefusesANumberAFloatCannotHold) {
+  const opcua::NodeId pressure(server_.namespace_index(), "Tank.Pressure");
+  ASSERT_TRUE(client_.write_value(pressure, OpcuaValue{0.5}, "float"));
+  // With the hint, and without one, where the type comes from the value on the server.
+  for (const char * hint : {"float", ""}) {
+    const auto refused = client_.write_value(pressure, OpcuaValue{1e300}, hint);
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_EQ(refused.error().code, OpcuaClient::WriteError::TypeMismatch);
+  }
+  EXPECT_EQ(client_.read_value(pressure).value, OpcuaValue{0.5F});
+}
 #endif  // !MEDKIT_OPCUA_READ_ONLY
 
 // Same, with the read failing on a link that was cut instead.

@@ -411,6 +411,8 @@ nodes:
   - {node_id: "ns=2;i=1", entity_id: tank, data_name: percent, data_type: int, writable: true,
      min_value: 0, max_value: 100}
   - {node_id: "ns=2;i=2", entity_id: tank, data_name: counter, data_type: int, writable: true}
+  - {node_id: "ns=2;i=3", entity_id: tank, data_name: total, data_type: int, writable: true,
+     min_value: 0, max_value: 9007199254740992}
 )";
   }
   OpcuaPlugin plugin;
@@ -424,6 +426,9 @@ nodes:
 
   EXPECT_EQ(error_of("percent", 4294967297), DataProviderError::InvalidValue);
   EXPECT_EQ(error_of("percent", 50), DataProviderError::TransportError);
+  // 2^53 + 1 is not a double: rounded, it would equal the maximum.
+  EXPECT_EQ(error_of("total", 9007199254740993), DataProviderError::InvalidValue);
+  EXPECT_EQ(error_of("total", 9007199254740992), DataProviderError::TransportError);
   EXPECT_EQ(error_of("counter", 4294967297), DataProviderError::TransportError);
   // Past int64_t there is no value to carry it in.
   EXPECT_EQ(error_of("counter", std::numeric_limits<uint64_t>::max()), DataProviderError::InvalidValue);

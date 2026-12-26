@@ -19,6 +19,7 @@
 #include <cctype>
 #include <chrono>
 #include <cinttypes>
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstring>
@@ -1168,23 +1169,31 @@ tl::expected<void, OpcuaClient::WriteErrorInfo> OpcuaClient::write_value(const o
     }
   };
 
+  // A number a Float cannot hold would reach the controller as infinity.
+  auto write_float = [&](auto & node) -> tl::expected<void, WriteErrorInfo> {
+    const double number = to_double(value);
+    if (std::isfinite(number) && std::abs(number) > static_cast<double>(std::numeric_limits<float>::max())) {
+      return tl::make_unexpected(
+          WriteErrorInfo{WriteError::TypeMismatch, std::to_string(number) + " out of range for Float"});
+    }
+    node.writeValueScalar(static_cast<float>(number));
+    return {};
+  };
+
   try {
     opcua::Node node(impl_->client, node_id);
 
-    // Fast path: use the data_type_hint from NodeMap instead of probing
-    // the server with a readValue round-trip. Halves mutex hold time.
+    // Fast path: the NodeMap hint names the type family, so the current value
+    // is not read. "int" and "float" carry no width: those read the DataType.
     if (!data_type_hint.empty()) {
       if (data_type_hint == "float") {
-        // The hint stands for Float and Double alike, and a Double node refuses a Float.
-        if (read_builtin_type(node) == id(opcua::DataTypeId::Double)) {
-          node.writeValueScalar(to_double(value));
-        } else {
-          node.writeValueScalar(static_cast<float>(to_double(value)));
+        // A Double node refuses a Float.
+        if (read_builtin_type(node) != id(opcua::DataTypeId::Double)) {
+          return write_float(node);
         }
+        node.writeValueScalar(to_double(value));
       } else if (data_type_hint == "int") {
-        if (auto r = write_integer_typed(node); !r) {
-          return tl::make_unexpected(r.error());
-        }
+        return write_integer_typed(node);
       } else if (data_type_hint == "bool") {
         node.writeValueScalar(to_bool(value));
       } else if (data_type_hint == "string") {
@@ -1200,8 +1209,8 @@ tl::expected<void, OpcuaClient::WriteErrorInfo> OpcuaClient::write_value(const o
             value);
         node.writeValueScalar(opcua::String(sval));
       } else {
-        // Unknown hint - fall through to probe path
-        node.writeValueScalar(static_cast<float>(to_double(value)));
+        // Unknown hint: written as a Float.
+        return write_float(node);
       }
       return {};
     }
@@ -1210,7 +1219,7 @@ tl::expected<void, OpcuaClient::WriteErrorInfo> OpcuaClient::write_value(const o
     auto current = node.readValue();
 
     if (current.isType<float>()) {
-      node.writeValueScalar(static_cast<float>(to_double(value)));
+      return write_float(node);
     } else if (current.isType<double>()) {
       node.writeValueScalar(to_double(value));
     } else if (current.isType<bool>()) {
@@ -1218,9 +1227,7 @@ tl::expected<void, OpcuaClient::WriteErrorInfo> OpcuaClient::write_value(const o
     } else if (current.isType<int8_t>() || current.isType<uint8_t>() || current.isType<int16_t>() ||
                current.isType<uint16_t>() || current.isType<int32_t>() || current.isType<uint32_t>() ||
                current.isType<int64_t>() || current.isType<uint64_t>()) {
-      if (auto r = write_integer_typed(node); !r) {
-        return tl::make_unexpected(r.error());
-      }
+      return write_integer_typed(node);
     } else {
       auto var = value_to_variant(value);
       node.writeValue(var);
