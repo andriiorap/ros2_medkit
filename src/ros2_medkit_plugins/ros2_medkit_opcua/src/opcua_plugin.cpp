@@ -197,9 +197,11 @@ tl::expected<OpcuaValue, std::string> parse_coerce_validate(const nlohmann::json
           return 0.0L;
         },
         val);
-    if (v < *entry.min_value || v > *entry.max_value) {
-      return tl::make_unexpected("Value " + std::to_string(v) + " out of range [" + std::to_string(*entry.min_value) +
-                                 ", " + std::to_string(*entry.max_value) + "]");
+    const double min = entry.min_value.value_or(-std::numeric_limits<double>::infinity());
+    const double max = entry.max_value.value_or(std::numeric_limits<double>::infinity());
+    if (v < min || v > max) {
+      return tl::make_unexpected("Value " + std::to_string(v) + " out of range [" + std::to_string(min) + ", " +
+                                 std::to_string(max) + "]");
     }
   }
 

@@ -437,6 +437,34 @@ nodes:
   EXPECT_EQ(error_of("counter", 5.0), DataProviderError::TransportError);
 }
 
+// A limit set alone used to be ignored. As above, a value that passes the checks ends in a transport error.
+TEST_F(OpcuaPluginTest, WriteDataChecksALimitSetAlone) {
+  const std::string path = "/tmp/test_opcua_plugin_one_limit.yaml";
+  {
+    std::ofstream f(path);
+    f << R"(
+area_id: test_plc
+component_id: test_runtime
+nodes:
+  - {node_id: "ns=2;i=1", entity_id: tank, data_name: at_most, data_type: float, writable: true, max_value: 100}
+  - {node_id: "ns=2;i=2", entity_id: tank, data_name: at_least, data_type: int, writable: true, min_value: 10}
+)";
+  }
+  OpcuaPlugin plugin;
+  plugin.configure({{"node_map_path", path}, {"endpoint_url", "opc.tcp://nonexistent:4840"}});
+  plugin.set_context(ctx_);
+  auto error_of = [&plugin](const std::string & resource, const nlohmann::json & value) {
+    const auto result = plugin.write_data("tank", resource, nlohmann::json{{"value", value}});
+    EXPECT_FALSE(result.has_value());
+    return result.has_value() ? DataProviderError::Internal : result.error().code;
+  };
+
+  EXPECT_EQ(error_of("at_most", 100.5), DataProviderError::InvalidValue);
+  EXPECT_EQ(error_of("at_most", -1e6), DataProviderError::TransportError);
+  EXPECT_EQ(error_of("at_least", 9), DataProviderError::InvalidValue);
+  EXPECT_EQ(error_of("at_least", 1000000), DataProviderError::TransportError);
+}
+
 TEST_F(OpcuaPluginTest, WriteDataMissingValue) {
   nlohmann::json body = {{"not_value", 42}};
   auto result = plugin_.write_data("tank", "level", body);
