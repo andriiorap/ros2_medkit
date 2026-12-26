@@ -14,6 +14,8 @@
 
 #include "ros2_medkit_gateway/core/default_script_provider.hpp"
 
+#include "medkit_test/wait_until.hpp"
+
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -965,11 +967,11 @@ TEST_F(DefaultScriptProviderTest, ScriptThatIgnoresStopCanBeForced) {
       ADD_FAILURE() << start.error().message;
       return "";
     }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!std::filesystem::exists(ready) && std::chrono::steady_clock::now() < deadline) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
-    EXPECT_TRUE(std::filesystem::exists(ready));
+    EXPECT_TRUE(medkit_test::wait_until(
+        [&] {
+          return std::filesystem::exists(ready);
+        },
+        std::chrono::seconds(10)));
     const auto stop = provider->control_execution("comp1", "stubborn", start->id, "stop");
     EXPECT_TRUE(stop.has_value());
     return start->id;
@@ -983,12 +985,11 @@ TEST_F(DefaultScriptProviderTest, ScriptThatIgnoresStopCanBeForced) {
   const auto forced = provider->control_execution("comp1", "stubborn", id, "forced_termination");
   ASSERT_TRUE(forced.has_value()) << forced.error().message;
   EXPECT_EQ(forced->status, "terminated");
-  bool deleted = false;
-  for (int i = 0; i < 200 && !deleted; ++i) {
-    deleted = provider->delete_execution("comp1", "stubborn", id).has_value();
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-  }
-  EXPECT_TRUE(deleted);
+  EXPECT_TRUE(medkit_test::wait_until(
+      [&] {
+        return provider->delete_execution("comp1", "stubborn", id).has_value();
+      },
+      std::chrono::seconds(10)));
 
   // Shutdown kills a stopped script that still runs instead of waiting for it.
   start_and_stop();
