@@ -354,7 +354,7 @@ nodes:
                                   # the default read-only build (one startup
                                   # warning, the point stays read-only).
     min_value: 0.0                # Optional: range validation for writes
-    max_value: 100.0
+    max_value: 100.0              # Either limit can be set alone
     alarm:                        # Optional: numeric threshold -> SOVD fault
       fault_code: PLC_LOW_LEVEL
       severity: WARNING
