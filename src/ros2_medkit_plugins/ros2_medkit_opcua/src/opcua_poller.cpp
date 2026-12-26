@@ -1174,7 +1174,7 @@ void OpcuaPoller::apply_condition_state(const AlarmEventConfig & cfg, const opcu
       // notifications on Siemens): keep the instance's previous activity
       // instead of defaulting to inactive - a phantom heal here wipes the
       // fault the primary notification just confirmed. Healed is inactive too:
-      // it only waits for the operator's acknowledge.
+      // it only waits for the operator to acknowledge or confirm.
       effective_input.active_state = prev_status == SovdAlarmStatus::Confirmed;
     }
 
@@ -1186,9 +1186,8 @@ void OpcuaPoller::apply_condition_state(const AlarmEventConfig & cfg, const opcu
     RCLCPP_DEBUG_STREAM(opcua_poller_logger(),
                         "state machine: enabled="
                             << input.enabled_state << " active=" << input.active_state << " acked=" << input.acked_state
-                            << " confirmed=" << input.confirmed_state << " shelved=" << input.shelved
-                            << " branch=" << input.branch_id_present << " prev=" << static_cast<int>(prev_status)
-                            << " action=" << static_cast<int>(outcome.action));
+                            << " confirmed=" << input.confirmed_state << " shelved=" << input.shelved << " prev="
+                            << static_cast<int>(prev_status) << " action=" << static_cast<int>(outcome.action));
     it->second.last_status = outcome.next_status;
 
     if (outcome.action == AlarmAction::NoOp) {
