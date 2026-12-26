@@ -394,6 +394,11 @@ std::optional<ProcessFaultResult> CorrelationEngine::try_as_symptom(const FaultI
   // from all relations, and the result reports the same root, rule and delay.
   bool tied = false;
   for (const auto & prc : pending_root_causes_) {
+    // A symptom pattern can match the root cause's own code (DRIVE_* and DRIVE_POWER_LOST).
+    // A record reported again is not a symptom of itself.
+    if (prc.fault_id == id) {
+      continue;
+    }
     for (const auto & rule : config_.rules) {
       if (rule.id != prc.rule_id || rule.mode != CorrelationMode::HIERARCHICAL) {
         continue;
