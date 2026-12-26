@@ -641,6 +641,66 @@ TEST_F(RuntimeLinkerTest, TwoAppsCompeteForSameNode) {
   EXPECT_EQ(result.binding_conflicts, 1u);
 }
 
+TEST_F(RuntimeLinkerTest, WildcardAppLeavesTheNodeAStricterAppNeeds) {
+  // "any_camera" comes first and matches both nodes, "left_camera" only one.
+  // Both can be linked, so both must be.
+  std::vector<App> apps = {
+      create_app("any_camera", "camera", "*"),
+      create_app("left_camera", "camera", "/left"),
+  };
+  std::vector<App> runtime_apps = {
+      create_runtime_app("camera", "/left"),
+      create_runtime_app("camera", "/right"),
+  };
+
+  auto result = linker_->link(apps, runtime_apps, config_);
+
+  EXPECT_EQ(result.app_to_node["any_camera"], "/right/camera");
+  EXPECT_EQ(result.app_to_node["left_camera"], "/left/camera");
+  EXPECT_EQ(result.node_to_app["/left/camera"], "left_camera");
+  EXPECT_EQ(result.linked_apps[0].bound_fqn, "/right/camera");
+  EXPECT_EQ(result.linked_apps[1].bound_fqn, "/left/camera");
+  EXPECT_EQ(result.binding_conflicts, 0u);
+  EXPECT_TRUE(result.unlinked_app_ids.empty());
+  EXPECT_TRUE(result.orphan_nodes.empty());
+}
+
+TEST_F(RuntimeLinkerTest, RebindingFollowsAChainOfApps) {
+  // Linking the last app moves both apps before it.
+  std::vector<App> apps = {
+      create_app("robot_camera", "camera", "/robot"),
+      create_app("any_camera", "camera", "*"),
+      create_app("arm_camera", "camera", "/robot/arm"),
+  };
+  std::vector<App> runtime_apps = {
+      create_runtime_app("camera", "/robot/arm"),
+      create_runtime_app("camera", "/robot/base"),
+      create_runtime_app("camera", "/station"),
+  };
+
+  auto result = linker_->link(apps, runtime_apps, config_);
+
+  EXPECT_EQ(result.app_to_node["any_camera"], "/station/camera");
+  EXPECT_EQ(result.app_to_node["robot_camera"], "/robot/base/camera");
+  EXPECT_EQ(result.app_to_node["arm_camera"], "/robot/arm/camera");
+  EXPECT_EQ(result.binding_conflicts, 0u);
+}
+
+TEST_F(RuntimeLinkerTest, EarlierAppStaysLinkedWhenNodesRunOut) {
+  // One node for two apps: the manifest order still decides.
+  std::vector<App> apps = {
+      create_app("any_camera", "camera", "*"),
+      create_app("left_camera", "camera", "/left"),
+  };
+  std::vector<App> runtime_apps = {create_runtime_app("camera", "/left")};
+
+  auto result = linker_->link(apps, runtime_apps, config_);
+
+  EXPECT_EQ(result.app_to_node["any_camera"], "/left/camera");
+  EXPECT_EQ(result.unlinked_app_ids, std::vector<std::string>{"left_camera"});
+  EXPECT_EQ(result.binding_conflicts, 1u);
+}
+
 TEST_F(RuntimeLinkerTest, LinkingReportSummaryIncludesConflicts) {
   std::vector<App> apps = {
       create_app("app1", "controller", "/nav"),
