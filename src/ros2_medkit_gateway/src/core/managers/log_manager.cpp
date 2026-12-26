@@ -20,7 +20,10 @@
 #include <ctime>
 #include <iomanip>
 #include <sstream>
+#include <string>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include "ros2_medkit_gateway/core/resource_change_notifier.hpp"
 
@@ -38,6 +41,38 @@ constexpr uint8_t kLevelInfo = 20;
 constexpr uint8_t kLevelWarn = 30;
 constexpr uint8_t kLevelError = 40;
 constexpr uint8_t kLevelFatal = 50;
+
+/// The loggers a set of node FQNs covers. The same rule as
+/// LogManager::logger_matches() for each FQN, at the cost of one hash lookup
+/// per logger for exact names. A prefix match also compares each prefix, and
+/// callers pass one FQN for it.
+class LoggerSet {
+ public:
+  LoggerSet(const std::vector<std::string> & node_fqns, bool prefix_match) {
+    for (const auto & fqn : node_fqns) {
+      const std::string name = LogManager::normalize_fqn(fqn);
+      std::string dot_name = name;
+      std::replace(dot_name.begin(), dot_name.end(), '/', '.');
+      if (prefix_match) {
+        prefixes_.push_back(name + "/");
+        prefixes_.push_back(dot_name + ".");
+      }
+      names_.insert(name);
+      names_.insert(std::move(dot_name));
+    }
+  }
+
+  bool covers(const std::string & logger_name) const {
+    return names_.count(logger_name) > 0 ||
+           std::any_of(prefixes_.begin(), prefixes_.end(), [&logger_name](const std::string & prefix) {
+             return logger_name.rfind(prefix, 0) == 0;
+           });
+  }
+
+ private:
+  std::unordered_set<std::string> names_;
+  std::vector<std::string> prefixes_;
+};
 
 }  // namespace
 
@@ -433,19 +468,17 @@ tl::expected<json, std::string> LogManager::get_logs(const std::vector<std::stri
     }
   }
 
+  const LoggerSet loggers(node_fqns, prefix_match);
   std::vector<LogEntry> collected;
   std::unordered_set<int64_t> collected_markers;
 
   {
     std::lock_guard<std::mutex> lock(buffers_mutex_);
+    std::vector<const LogEntry *> matching;
     for (const auto & [buf_name, buf] : buffers_) {
-      const bool matches = std::any_of(node_fqns.begin(), node_fqns.end(), [&](const std::string & fqn) {
-        return logger_matches(buf_name, fqn, prefix_match);
-      });
-      if (!matches) {
+      if (!loggers.covers(buf_name)) {
         continue;
       }
-
       for (const auto & entry : buf) {
         if (entry.level < min_level) {
           continue;
@@ -453,11 +486,26 @@ tl::expected<json, std::string> LogManager::get_logs(const std::vector<std::stri
         if (!context_filter.empty() && entry.name.find(context_filter) == std::string::npos) {
           continue;
         }
-        if (marker_ids && marker_ids_.count(entry.id) > 0) {
-          collected_markers.insert(entry.id);
-        }
-        collected.push_back(entry);
+        matching.push_back(&entry);
       }
+    }
+
+    // Keep the most recent max_entries. Only those are copied, because the lock
+    // is the one every incoming log message waits for.
+    if (matching.size() > cfg.max_entries) {
+      const auto first_kept = matching.end() - static_cast<ptrdiff_t>(cfg.max_entries);
+      std::nth_element(matching.begin(), first_kept, matching.end(), [](const LogEntry * a, const LogEntry * b) {
+        return a->id < b->id;
+      });
+      matching.erase(matching.begin(), first_kept);
+    }
+
+    collected.reserve(matching.size());
+    for (const LogEntry * entry : matching) {
+      if (marker_ids && marker_ids_.count(entry->id) > 0) {
+        collected_markers.insert(entry->id);
+      }
+      collected.push_back(*entry);
     }
   }
 
@@ -465,11 +513,6 @@ tl::expected<json, std::string> LogManager::get_logs(const std::vector<std::stri
   std::sort(collected.begin(), collected.end(), [](const LogEntry & a, const LogEntry & b) {
     return a.id < b.id;
   });
-
-  // Cap to max_entries (most recent N)
-  if (collected.size() > cfg.max_entries) {
-    collected.erase(collected.begin(), collected.begin() + static_cast<ptrdiff_t>(collected.size() - cfg.max_entries));
-  }
 
   json items = json::array();
   for (const auto & e : collected) {
