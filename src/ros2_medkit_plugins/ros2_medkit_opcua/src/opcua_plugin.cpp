@@ -171,7 +171,10 @@ tl::expected<OpcuaValue, std::string> parse_coerce_validate(const nlohmann::json
         exact = json_value.get<uint64_t>() <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
       } else if (json_value.is_number_float()) {
         const double number = json_value.get<double>();
-        exact = number >= -0x1p63 && number < 0x1p63 && !(std::floor(number) < number);
+        const bool has_fraction = std::floor(number) < number;
+        // int64_t ends one below -lowest. Its maximum itself is not exact as a double.
+        const double lowest = static_cast<double>(std::numeric_limits<int64_t>::min());
+        exact = !has_fraction && number >= lowest && number < -lowest;
       }
       if (!exact) {
         return tl::make_unexpected("Value " + json_value.dump() + " is not a signed 64-bit integer");
