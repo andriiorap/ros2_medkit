@@ -79,6 +79,8 @@ class Ros2ActionTransport : public ActionTransport {
 
   void unsubscribe_status(const std::string & action_path) override;
 
+  bool server_holds_goal(const std::string & action_path, const std::string & goal_id) override;
+
  private:
   /// Cached internal-service clients for one action path.
   struct ActionClientSet {
@@ -113,6 +115,8 @@ class Ros2ActionTransport : public ActionTransport {
   mutable std::mutex subscriptions_mutex_;
   std::map<std::string, rclcpp::Subscription<action_msgs::msg::GoalStatusArray>::SharedPtr> status_subscriptions_;
   std::map<std::string, StatusCallback> status_callbacks_;
+  /// Latest status message of each subscribed path. No entry until the first.
+  std::map<std::string, action_msgs::msg::GoalStatusArray::ConstSharedPtr> latest_status_;
 };
 
 }  // namespace ros2_medkit_gateway::ros2

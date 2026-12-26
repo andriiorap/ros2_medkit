@@ -166,7 +166,9 @@ class OperationManager {
   /// Update goal feedback in tracking. No-op if the goal is unknown.
   void update_goal_feedback(const std::string & goal_id, const json & feedback);
 
-  /// Remove completed goals older than max_age. Forwards the unsubscribe
+  /// Remove completed goals older than max_age, and unfinished goals that have
+  /// been silent for twice as long and that the action server no longer holds
+  /// (ActionTransport::server_holds_goal). Forwards the unsubscribe
   /// request to the action transport for each path that becomes empty.
   void cleanup_old_goals(std::chrono::seconds max_age = std::chrono::seconds(300));
 

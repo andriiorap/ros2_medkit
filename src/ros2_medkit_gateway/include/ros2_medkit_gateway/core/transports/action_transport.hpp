@@ -52,6 +52,12 @@ class ActionTransport {
   virtual void subscribe_status(const std::string & action_path, StatusCallback callback) = 0;
 
   virtual void unsubscribe_status(const std::string & action_path) = 0;
+
+  /// Whether the action server still holds the goal: a server publishes status
+  /// on the subscribed path, and its latest status message, if one arrived,
+  /// lists the goal as unfinished. A server publishes status only when a goal changes state,
+  /// so silence alone does not mean that the goal is gone.
+  virtual bool server_holds_goal(const std::string & action_path, const std::string & goal_id) = 0;
 };
 
 }  // namespace ros2_medkit_gateway

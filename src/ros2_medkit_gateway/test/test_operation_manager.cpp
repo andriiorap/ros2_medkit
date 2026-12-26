@@ -14,10 +14,14 @@
 
 #include <gtest/gtest.h>
 
+#include <action_msgs/msg/goal_status_array.hpp>
+#include <chrono>
+#include <functional>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <string>
 
+#include "medkit_test/wait_until.hpp"
 #include "ros2_medkit_gateway/core/managers/operation_manager.hpp"
 #include "ros2_medkit_gateway/discovery/discovery_manager.hpp"
 #include "ros2_medkit_gateway/ros2/transports/ros2_action_transport.hpp"
@@ -305,6 +309,59 @@ TEST_F(TestOperationManager, test_cleanup_old_goals_evicts_stuck_non_terminal) {
   auto remaining = operation_manager_->list_tracked_goals();
   ASSERT_EQ(remaining.size(), 1u);
   EXPECT_EQ(remaining[0].goal_id, fresh.goal_id);
+}
+
+TEST_F(TestOperationManager, test_server_holds_goal_follows_the_status_topic) {
+  const std::string path = "/test/long_action";
+  const std::string held(32, '1');
+  const std::string other(32, '2');
+
+  action_transport_->subscribe_status(path, [](const std::string &, const std::string &, ActionGoalStatus) {});
+  EXPECT_FALSE(action_transport_->server_holds_goal(path, held)) << "no server publishes status";
+
+  auto publisher = node_->create_publisher<action_msgs::msg::GoalStatusArray>(
+      path + "/_action/status", rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local());
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node_);
+  auto spin_until = [&executor](const std::function<bool()> & done) {
+    return medkit_test::wait_until(
+        [&] {
+          executor.spin_some();
+          return done();
+        },
+        std::chrono::seconds(10));
+  };
+  // A server that has published no status yet: nothing says the goal is gone.
+  EXPECT_TRUE(spin_until([&] {
+    return action_transport_->server_holds_goal(path, other);
+  }));
+
+  action_msgs::msg::GoalStatusArray message;
+  message.status_list.resize(1);
+  message.status_list[0].goal_info.goal_id.uuid.fill(0x11);
+  message.status_list[0].status = action_msgs::msg::GoalStatus::STATUS_EXECUTING;
+  publisher->publish(message);
+  EXPECT_TRUE(spin_until([&] {
+    return !action_transport_->server_holds_goal(path, other);
+  })) << "the server's status does not list this goal";
+  EXPECT_TRUE(action_transport_->server_holds_goal(path, held));
+
+  message.status_list[0].status = action_msgs::msg::GoalStatus::STATUS_SUCCEEDED;
+  publisher->publish(message);
+  EXPECT_TRUE(spin_until([&] {
+    return !action_transport_->server_holds_goal(path, held);
+  })) << "the goal is listed as finished";
+
+  message.status_list[0].status = action_msgs::msg::GoalStatus::STATUS_EXECUTING;
+  publisher->publish(message);
+  EXPECT_TRUE(spin_until([&] {
+    return action_transport_->server_holds_goal(path, held);
+  }));
+
+  publisher.reset();
+  EXPECT_TRUE(spin_until([&] {
+    return !action_transport_->server_holds_goal(path, held);
+  })) << "the server is gone";
 }
 
 TEST_F(TestOperationManager, test_forwarded_goal_records_drop_the_oldest_past_the_cap) {

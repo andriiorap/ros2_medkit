@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -143,6 +144,13 @@ class MockActionTransport : public ActionTransport {
     unsubscribed_paths_.push_back(action_path);
     callbacks_.erase(action_path);
   }
+
+  bool server_holds_goal(const std::string & action_path, const std::string & goal_id) override {
+    return held_goals_.count({action_path, goal_id}) > 0;
+  }
+
+  /// (action path, goal id) pairs the server still holds.
+  std::set<std::pair<std::string, std::string>> held_goals_;
 
   /// Runs once, inside the next unsubscribe_status call, before it erases.
   std::function<void()> reentry_;
@@ -358,6 +366,26 @@ TEST(OperationManagerRoutingTest, CleanupOldGoalsRemovesCompletedAndUnsubscribes
   EXPECT_TRUE(mgr.list_tracked_goals().empty());
   ASSERT_EQ(act->unsubscribed_paths_.size(), 1u);
   EXPECT_EQ(act->unsubscribed_paths_[0], "/p/a");
+}
+
+TEST(OperationManagerRoutingTest, CleanupKeepsAnUnfinishedGoalItsServerStillHolds) {
+  auto svc = std::make_shared<MockServiceTransport>();
+  auto act = std::make_shared<MockActionTransport>();
+  OperationManager mgr(svc, act, nullptr, /*timeout=*/2);
+  auto sent = mgr.send_action_goal("/p/a", "example_interfaces/action/Fibonacci", json{}, "");
+  ASSERT_TRUE(sent.success);
+  mgr.update_goal_status(sent.goal_id, ActionGoalStatus::EXECUTING);
+
+  // A negative max_age makes the goal count as silent for too long.
+  act->held_goals_.insert({"/p/a", sent.goal_id});
+  mgr.cleanup_old_goals(std::chrono::seconds(-1));
+  EXPECT_TRUE(mgr.get_tracked_goal(sent.goal_id).has_value());
+  EXPECT_TRUE(act->unsubscribed_paths_.empty());
+
+  act->held_goals_.clear();
+  mgr.cleanup_old_goals(std::chrono::seconds(-1));
+  EXPECT_FALSE(mgr.get_tracked_goal(sent.goal_id).has_value());
+  EXPECT_EQ(act->unsubscribed_paths_.size(), 1u);
 }
 
 TEST(OperationManagerRoutingTest, ShutdownClearsTrackedGoals) {

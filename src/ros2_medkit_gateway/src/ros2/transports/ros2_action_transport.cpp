@@ -124,6 +124,7 @@ Ros2ActionTransport::~Ros2ActionTransport() {
     std::lock_guard<std::mutex> lock(subscriptions_mutex_);
     status_subscriptions_.clear();
     status_callbacks_.clear();
+    latest_status_.clear();
   }
 
   // Drop cached service clients to release outstanding promise references
@@ -513,8 +514,29 @@ void Ros2ActionTransport::unsubscribe_status(const std::string & action_path) {
   if (it != status_subscriptions_.end()) {
     status_subscriptions_.erase(it);
     status_callbacks_.erase(action_path);
+    latest_status_.erase(action_path);
     RCLCPP_INFO(node_->get_logger(), "Unsubscribed from action status: %s/_action/status", action_path.c_str());
   }
+}
+
+bool Ros2ActionTransport::server_holds_goal(const std::string & action_path, const std::string & goal_id) {
+  std::lock_guard<std::mutex> lock(subscriptions_mutex_);
+  const auto subscription = status_subscriptions_.find(action_path);
+  if (subscription == status_subscriptions_.end() || subscription->second->get_publisher_count() == 0) {
+    return false;
+  }
+  const auto latest = latest_status_.find(action_path);
+  if (latest == latest_status_.end()) {
+    return true;
+  }
+  const auto & goals = latest->second->status_list;
+  return std::any_of(goals.begin(), goals.end(), [&goal_id](const auto & status) {
+    // A finished goal can stay in the latest message for as long as no other goal changes state.
+    const bool finished = status.status == action_msgs::msg::GoalStatus::STATUS_SUCCEEDED ||
+                          status.status == action_msgs::msg::GoalStatus::STATUS_CANCELED ||
+                          status.status == action_msgs::msg::GoalStatus::STATUS_ABORTED;
+    return !finished && uuid_bytes_to_hex(status.goal_info.goal_id.uuid) == goal_id;
+  });
 }
 
 void Ros2ActionTransport::on_status_msg(const std::string & action_path,
@@ -527,6 +549,7 @@ void Ros2ActionTransport::on_status_msg(const std::string & action_path,
       return;
     }
     callback = it->second;
+    latest_status_[action_path] = msg;
   }
 
   if (!callback) {
