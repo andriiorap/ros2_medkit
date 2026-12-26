@@ -81,8 +81,8 @@ DefaultScriptProvider::~DefaultScriptProvider() {
     for (auto it = executions_.begin(); it != executions_.end();) {
       auto & state = *it->second;
       auto pid = state.pid.load();
-      if (pid > 0 && state.status == "running") {
-        kill(-pid, SIGKILL);  // Force kill process group
+      if (pid > 0) {
+        kill(-pid, SIGKILL);  // Force kill process group, also one that was asked to stop and has not
         state.status = "terminated";
       }
       to_join.push_back(std::move(it->second));
@@ -823,14 +823,12 @@ DefaultScriptProvider::control_execution(const std::string & entity_id, const st
         ScriptBackendErrorInfo{ScriptBackendError::NotFound, "Execution not found: " + execution_id});
   }
 
-  if (state.status != "running") {
+  // "stop" sets "terminated" at once. A script that ignores SIGTERM still runs then, so "forced_termination" goes by
+  // the process and not by the status.
+  auto local_pid = state.pid.load();
+  if (local_pid <= 0 || (state.status != "running" && action != "forced_termination")) {
     return tl::make_unexpected(ScriptBackendErrorInfo{ScriptBackendError::NotRunning,
                                                       "Execution is not running (status: " + state.status + ")"});
-  }
-
-  auto local_pid = state.pid.load();
-  if (local_pid <= 0) {
-    return tl::make_unexpected(ScriptBackendErrorInfo{ScriptBackendError::NotRunning, "Process already exited"});
   }
 
   if (action == "stop") {
@@ -873,6 +871,12 @@ tl::expected<void, ScriptBackendErrorInfo> DefaultScriptProvider::delete_executi
     if (state.status == "running") {
       return tl::make_unexpected(ScriptBackendErrorInfo{ScriptBackendError::AlreadyRunning,
                                                         "Cannot delete running execution. Stop it first."});
+    }
+    // The join below would wait for as long as the script ignores the SIGTERM.
+    if (state.pid.load() > 0) {
+      return tl::make_unexpected(
+          ScriptBackendErrorInfo{ScriptBackendError::AlreadyRunning,
+                                 "The stopped process has not exited yet. Try again, or send forced_termination."});
     }
 
     owned = std::move(it->second);

@@ -19,6 +19,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -934,6 +935,66 @@ TEST_F(DefaultScriptProviderTest, ControlStopExecution) {
 
   // Wait for monitor thread to reap the child
   wait_for_completion(provider, "comp1", "sleep3", start->id, 5000);
+}
+
+// "stop" reports "terminated" before the process is gone. A script that ignores SIGTERM can still be killed, and
+// deleting its record does not wait for it.
+// @verifies REQ_INTEROP_047
+TEST_F(DefaultScriptProviderTest, ScriptThatIgnoresStopCanBeForced) {
+  const auto script = test_dir_ / "stubborn.sh";
+  const auto ready = test_dir_ / "stubborn.ready";
+  {
+    std::ofstream f(script);
+    f << "#!/bin/sh\ntrap '' TERM\ntouch '" << ready.string() << "'\nsleep 30\n";
+  }
+  std::filesystem::permissions(script, std::filesystem::perms::owner_exec, std::filesystem::perm_options::add);
+
+  ScriptEntryConfig entry;
+  entry.id = "stubborn";
+  entry.name = "Stubborn";
+  entry.path = script.string();
+  entry.format = "sh";
+  entry.timeout_sec = 300;
+  auto provider = std::make_unique<DefaultScriptProvider>(make_config({entry}));
+
+  // Starts the script, waits until it ignores SIGTERM and stops it.
+  auto start_and_stop = [&]() -> std::string {
+    std::filesystem::remove(ready);
+    const auto start = provider->start_execution("comp1", "stubborn", {"now", std::nullopt, std::nullopt});
+    if (!start.has_value()) {
+      ADD_FAILURE() << start.error().message;
+      return "";
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!std::filesystem::exists(ready) && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    EXPECT_TRUE(std::filesystem::exists(ready));
+    const auto stop = provider->control_execution("comp1", "stubborn", start->id, "stop");
+    EXPECT_TRUE(stop.has_value());
+    return start->id;
+  };
+
+  const std::string id = start_and_stop();
+  const auto early = provider->delete_execution("comp1", "stubborn", id);
+  ASSERT_FALSE(early.has_value());
+  EXPECT_EQ(early.error().code, ScriptBackendError::AlreadyRunning);
+
+  const auto forced = provider->control_execution("comp1", "stubborn", id, "forced_termination");
+  ASSERT_TRUE(forced.has_value()) << forced.error().message;
+  EXPECT_EQ(forced->status, "terminated");
+  bool deleted = false;
+  for (int i = 0; i < 200 && !deleted; ++i) {
+    deleted = provider->delete_execution("comp1", "stubborn", id).has_value();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  EXPECT_TRUE(deleted);
+
+  // Shutdown kills a stopped script that still runs instead of waiting for it.
+  start_and_stop();
+  const auto begin = std::chrono::steady_clock::now();
+  provider.reset();
+  EXPECT_LT(std::chrono::steady_clock::now() - begin, std::chrono::seconds(15));
 }
 
 // @verifies REQ_INTEROP_044
