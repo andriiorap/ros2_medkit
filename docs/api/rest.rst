@@ -3102,7 +3102,8 @@ Delete Script
 
 ``DELETE /api/v1/{entity_type}/{entity_id}/scripts/{script_id}``
    Delete an uploaded script. Returns **204 No Content**.
-   Returns **409** if the script is manifest-managed or currently executing.
+   Returns **409** if the script is manifest-managed or currently executing, or was stopped and its
+   process has not exited yet.
 
 Start Execution
 ~~~~~~~~~~~~~~~

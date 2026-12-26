@@ -940,29 +940,20 @@ TEST_F(DefaultScriptProviderTest, ControlStopExecution) {
 }
 
 // "stop" reports "terminated" before the process is gone. A script that ignores SIGTERM can still be killed, and
-// deleting its record does not wait for it.
+// neither its record nor its file can be deleted before that.
 // @verifies REQ_INTEROP_047
 TEST_F(DefaultScriptProviderTest, ScriptThatIgnoresStopCanBeForced) {
-  const auto script = test_dir_ / "stubborn.sh";
   const auto ready = test_dir_ / "stubborn.ready";
-  {
-    std::ofstream f(script);
-    f << "#!/bin/sh\ntrap '' TERM\ntouch '" << ready.string() << "'\nsleep 30\n";
-  }
-  std::filesystem::permissions(script, std::filesystem::perms::owner_exec, std::filesystem::perm_options::add);
-
-  ScriptEntryConfig entry;
-  entry.id = "stubborn";
-  entry.name = "Stubborn";
-  entry.path = script.string();
-  entry.format = "sh";
-  entry.timeout_sec = 300;
-  auto provider = std::make_unique<DefaultScriptProvider>(make_config({entry}));
+  auto provider = std::make_unique<DefaultScriptProvider>(make_config());
+  const auto upload = provider->upload_script(
+      "comp1", "stubborn.sh", "#!/bin/sh\ntrap '' TERM\ntouch '" + ready.string() + "'\nsleep 30\n", std::nullopt);
+  ASSERT_TRUE(upload.has_value()) << upload.error().message;
+  const std::string script = upload->id;
 
   // Starts the script, waits until it ignores SIGTERM and stops it.
   auto start_and_stop = [&]() -> std::string {
     std::filesystem::remove(ready);
-    const auto start = provider->start_execution("comp1", "stubborn", {"now", std::nullopt, std::nullopt});
+    const auto start = provider->start_execution("comp1", script, {"now", std::nullopt, std::nullopt});
     if (!start.has_value()) {
       ADD_FAILURE() << start.error().message;
       return "";
@@ -972,22 +963,24 @@ TEST_F(DefaultScriptProviderTest, ScriptThatIgnoresStopCanBeForced) {
           return std::filesystem::exists(ready);
         },
         std::chrono::seconds(10)));
-    const auto stop = provider->control_execution("comp1", "stubborn", start->id, "stop");
+    const auto stop = provider->control_execution("comp1", script, start->id, "stop");
     EXPECT_TRUE(stop.has_value());
     return start->id;
   };
 
   const std::string id = start_and_stop();
-  const auto early = provider->delete_execution("comp1", "stubborn", id);
-  ASSERT_FALSE(early.has_value());
-  EXPECT_EQ(early.error().code, ScriptBackendError::AlreadyRunning);
+  for (const auto & early :
+       {provider->delete_execution("comp1", script, id), provider->delete_script("comp1", script)}) {
+    ASSERT_FALSE(early.has_value());
+    EXPECT_EQ(early.error().code, ScriptBackendError::AlreadyRunning);
+  }
 
-  const auto forced = provider->control_execution("comp1", "stubborn", id, "forced_termination");
+  const auto forced = provider->control_execution("comp1", script, id, "forced_termination");
   ASSERT_TRUE(forced.has_value()) << forced.error().message;
   EXPECT_EQ(forced->status, "terminated");
   EXPECT_TRUE(medkit_test::wait_until(
       [&] {
-        return provider->delete_execution("comp1", "stubborn", id).has_value();
+        return provider->delete_execution("comp1", script, id).has_value();
       },
       std::chrono::seconds(10)));
 
@@ -1105,12 +1098,12 @@ TEST_F(DefaultScriptProviderTest, DeleteScriptWithRunningExecutionBlocked) {
   auto ctrl = provider.control_execution("comp1", script_id, exec_id, "forced_termination");
   ASSERT_TRUE(ctrl.has_value());
 
-  // Wait for it to finish
-  wait_for_completion(provider, "comp1", script_id, exec_id, 5000);
-
-  // Now delete should succeed
-  auto del2 = provider.delete_script("comp1", script_id);
-  EXPECT_TRUE(del2.has_value()) << del2.error().message;
+  // Delete succeeds once the process has exited
+  EXPECT_TRUE(medkit_test::wait_until(
+      [&] {
+        return provider.delete_script("comp1", script_id).has_value();
+      },
+      std::chrono::seconds(5)));
 }
 
 // @verifies REQ_INTEROP_040

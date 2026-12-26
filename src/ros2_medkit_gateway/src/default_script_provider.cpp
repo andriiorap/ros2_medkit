@@ -338,7 +338,9 @@ tl::expected<void, ScriptBackendErrorInfo> DefaultScriptProvider::delete_script(
   std::lock_guard<std::mutex> exec_lock(exec_mutex_);
 
   for (const auto & [exec_id, exec_state] : executions_) {
-    if (exec_state->entity_id == entity_id && exec_state->script_id == script_id && exec_state->status == "running") {
+    // A stopped script is "terminated" at once, and its process may still use the directory.
+    if (exec_state->entity_id == entity_id && exec_state->script_id == script_id &&
+        (exec_state->status == "running" || exec_state->pid.load() > 0)) {
       return tl::make_unexpected(ScriptBackendErrorInfo{ScriptBackendError::AlreadyRunning,
                                                         "Cannot delete script with running execution: " + exec_id});
     }
