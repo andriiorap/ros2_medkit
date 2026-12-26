@@ -398,13 +398,16 @@ TEST_F(OpcuaPluginTest, WriteDataReadOnly) {
   EXPECT_EQ(result.error().http_status, 400);
 }
 
-// An integer used to be cut to 32 bits before the range check: 4294967297 became 1, passed 0..100 and was
-// written. No server is connected, so a value that passes the checks ends in a transport error.
-TEST_F(OpcuaPluginTest, WriteDataNeverChangesAnInteger) {
-  const std::string path = "/tmp/test_opcua_plugin_wide_integer.yaml";
-  {
-    std::ofstream f(path);
-    f << R"(
+// The checks a value passes before it is sent. No server is connected, so one that passes them ends in a
+// transport error.
+class OpcuaPluginWriteChecksTest : public OpcuaPluginTest {
+ protected:
+  void SetUp() override {
+    OpcuaPluginTest::SetUp();
+    const std::string path = "/tmp/test_opcua_plugin_write_checks.yaml";
+    {
+      std::ofstream f(path);
+      f << R"(
 area_id: test_plc
 component_id: test_runtime
 nodes:
@@ -413,17 +416,26 @@ nodes:
   - {node_id: "ns=2;i=2", entity_id: tank, data_name: counter, data_type: int, writable: true}
   - {node_id: "ns=2;i=3", entity_id: tank, data_name: total, data_type: int, writable: true,
      min_value: 0, max_value: 9007199254740992}
+  - {node_id: "ns=2;i=4", entity_id: tank, data_name: at_most, data_type: float, writable: true, max_value: 100}
+  - {node_id: "ns=2;i=5", entity_id: tank, data_name: at_least, data_type: int, writable: true, min_value: 10}
 )";
+    }
+    write_plugin_.configure({{"node_map_path", path}, {"endpoint_url", "opc.tcp://nonexistent:4840"}});
+    write_plugin_.set_context(ctx_);
   }
-  OpcuaPlugin plugin;
-  plugin.configure({{"node_map_path", path}, {"endpoint_url", "opc.tcp://nonexistent:4840"}});
-  plugin.set_context(ctx_);
-  auto error_of = [&plugin](const std::string & resource, const nlohmann::json & value) {
-    const auto result = plugin.write_data("tank", resource, nlohmann::json{{"value", value}});
+
+  DataProviderError error_of(const std::string & resource, const nlohmann::json & value) {
+    const auto result = write_plugin_.write_data("tank", resource, nlohmann::json{{"value", value}});
     EXPECT_FALSE(result.has_value());
     return result.has_value() ? DataProviderError::Internal : result.error().code;
-  };
+  }
 
+  OpcuaPlugin write_plugin_;
+};
+
+// An integer used to be cut to 32 bits before the range check: 4294967297 became 1, passed 0..100 and was
+// written.
+TEST_F(OpcuaPluginWriteChecksTest, WriteDataNeverChangesAnInteger) {
   EXPECT_EQ(error_of("percent", 4294967297), DataProviderError::InvalidValue);
   EXPECT_EQ(error_of("percent", 50), DataProviderError::TransportError);
   // 2^53 + 1 is not a double: rounded, it would equal the maximum.
@@ -437,28 +449,8 @@ nodes:
   EXPECT_EQ(error_of("counter", 5.0), DataProviderError::TransportError);
 }
 
-// A limit set alone used to be ignored. As above, a value that passes the checks ends in a transport error.
-TEST_F(OpcuaPluginTest, WriteDataChecksALimitSetAlone) {
-  const std::string path = "/tmp/test_opcua_plugin_one_limit.yaml";
-  {
-    std::ofstream f(path);
-    f << R"(
-area_id: test_plc
-component_id: test_runtime
-nodes:
-  - {node_id: "ns=2;i=1", entity_id: tank, data_name: at_most, data_type: float, writable: true, max_value: 100}
-  - {node_id: "ns=2;i=2", entity_id: tank, data_name: at_least, data_type: int, writable: true, min_value: 10}
-)";
-  }
-  OpcuaPlugin plugin;
-  plugin.configure({{"node_map_path", path}, {"endpoint_url", "opc.tcp://nonexistent:4840"}});
-  plugin.set_context(ctx_);
-  auto error_of = [&plugin](const std::string & resource, const nlohmann::json & value) {
-    const auto result = plugin.write_data("tank", resource, nlohmann::json{{"value", value}});
-    EXPECT_FALSE(result.has_value());
-    return result.has_value() ? DataProviderError::Internal : result.error().code;
-  };
-
+// A limit set alone used to be ignored.
+TEST_F(OpcuaPluginWriteChecksTest, WriteDataChecksALimitSetAlone) {
   EXPECT_EQ(error_of("at_most", 100.5), DataProviderError::InvalidValue);
   EXPECT_EQ(error_of("at_most", -1e6), DataProviderError::TransportError);
   EXPECT_EQ(error_of("at_least", 9), DataProviderError::InvalidValue);
