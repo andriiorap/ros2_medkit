@@ -364,6 +364,14 @@ TEST_F(OpcuaClientReconnect, WriteNamedForAnEarlierSessionIsRefused) {
   EXPECT_TRUE(client_.write_value(status_word, OpcuaValue{int32_t{7}}, "int"));
   EXPECT_EQ(value_on_server(), 7);
 }
+
+// The hint "float" stands for Float and Double, and a Double node refuses a Float.
+TEST_F(OpcuaClientReconnect, WriteReachesADoubleNode) {
+  const opcua::NodeId setpoint(server_.namespace_index(), "Tank.Setpoint");
+  const auto written = client_.write_value(setpoint, OpcuaValue{0.1}, "float");
+  ASSERT_TRUE(written.has_value()) << written.error().message;
+  EXPECT_EQ(client_.read_value(setpoint).value, OpcuaValue{0.1});
+}
 #endif  // !MEDKIT_OPCUA_READ_ONLY
 
 // Same, with the read failing on a link that was cut instead.

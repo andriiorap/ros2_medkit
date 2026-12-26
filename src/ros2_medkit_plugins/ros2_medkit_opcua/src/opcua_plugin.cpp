@@ -48,6 +48,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <mutex>
 #include <shared_mutex>
 #include <sstream>
@@ -163,7 +164,19 @@ tl::expected<OpcuaValue, std::string> parse_coerce_validate(const nlohmann::json
     if (entry.data_type == "bool") {
       val = json_value.get<bool>();
     } else if (entry.data_type == "int") {
-      val = json_value.get<int32_t>();
+      // An OPC UA integer has up to 64 bits. A number int64_t cannot hold is refused: get<int64_t>() would
+      // change it, and the controller would receive another value. 5.0 is an integer, 5.5 is not.
+      bool exact = true;
+      if (json_value.is_number_unsigned()) {
+        exact = json_value.get<uint64_t>() <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+      } else if (json_value.is_number_float()) {
+        const double number = json_value.get<double>();
+        exact = number >= -0x1p63 && number < 0x1p63 && !(std::floor(number) < number);
+      }
+      if (!exact) {
+        return tl::make_unexpected("Value " + json_value.dump() + " is not a signed 64-bit integer");
+      }
+      val = json_value.get<int64_t>();
     } else if (entry.data_type == "string") {
       val = json_value.get<std::string>();
     } else {

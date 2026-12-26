@@ -196,6 +196,20 @@ UA_StatusCode add_int32_variable(UA_Server * server, const std::string & name, U
   return rc;
 }
 
+// A writable Double (``ns=<ns>;s=Tank.Setpoint``), 0.0 at start.
+UA_StatusCode add_setpoint_variable(UA_Server * server, UA_UInt16 ns) {
+  UA_VariableAttributes attr = UA_VariableAttributes_default;
+  UA_Double value = 0.0;
+  UA_Variant_setScalar(&attr.value, &value, &UA_TYPES[UA_TYPES_DOUBLE]);
+  attr.dataType = UA_TYPES[UA_TYPES_DOUBLE].typeId;
+  attr.accessLevel = UA_ACCESSLEVELMASK_READ | UA_ACCESSLEVELMASK_WRITE;
+  attr.displayName = UA_LOCALIZEDTEXT(const_cast<char *>("en"), const_cast<char *>("Tank.Setpoint"));
+  return UA_Server_addVariableNode(
+      server, UA_NODEID_STRING(ns, const_cast<char *>("Tank.Setpoint")), UA_NODEID_NUMERIC(0, UA_NS0ID_OBJECTSFOLDER),
+      UA_NODEID_NUMERIC(0, UA_NS0ID_ORGANIZES), UA_QUALIFIEDNAME(ns, const_cast<char *>("Tank.Setpoint")),
+      UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), attr, nullptr, nullptr);
+}
+
 // A read-only Int32 array (``ns=<ns>;s=Recipe.Steps``). Servers publish
 // arrays everywhere (recipe tables, alarm lists); a client that reads one
 // must not take it for a scalar.
@@ -1053,7 +1067,8 @@ int main(int argc, char ** argv) {
       add_int32_variable(server, "FaultCode", ns) != UA_STATUSCODE_GOOD ||
       add_int32_variable(server, "MachineState", ns) != UA_STATUSCODE_GOOD ||
       add_int32_variable(server, "UnitMode", ns) != UA_STATUSCODE_GOOD ||
-      add_int32_variable(server, "StopReason", ns) != UA_STATUSCODE_GOOD) {
+      add_int32_variable(server, "StopReason", ns) != UA_STATUSCODE_GOOD ||
+      add_setpoint_variable(server, ns) != UA_STATUSCODE_GOOD) {
     UA_LOG_ERROR(UA_Log_Stdout, UA_LOGCATEGORY_USERLAND, "Failed to register detection variables");
     UA_Server_delete(server);
     return 1;

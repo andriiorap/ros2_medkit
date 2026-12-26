@@ -398,6 +398,40 @@ TEST_F(OpcuaPluginTest, WriteDataReadOnly) {
   EXPECT_EQ(result.error().http_status, 400);
 }
 
+// An integer used to be cut to 32 bits before the range check: 4294967297 became 1, passed 0..100 and was
+// written. No server is connected, so a value that passes the checks ends in a transport error.
+TEST_F(OpcuaPluginTest, WriteDataNeverChangesAnInteger) {
+  const std::string path = "/tmp/test_opcua_plugin_wide_integer.yaml";
+  {
+    std::ofstream f(path);
+    f << R"(
+area_id: test_plc
+component_id: test_runtime
+nodes:
+  - {node_id: "ns=2;i=1", entity_id: tank, data_name: percent, data_type: int, writable: true,
+     min_value: 0, max_value: 100}
+  - {node_id: "ns=2;i=2", entity_id: tank, data_name: counter, data_type: int, writable: true}
+)";
+  }
+  OpcuaPlugin plugin;
+  plugin.configure({{"node_map_path", path}, {"endpoint_url", "opc.tcp://nonexistent:4840"}});
+  plugin.set_context(ctx_);
+  auto error_of = [&plugin](const std::string & resource, const nlohmann::json & value) {
+    const auto result = plugin.write_data("tank", resource, nlohmann::json{{"value", value}});
+    EXPECT_FALSE(result.has_value());
+    return result.has_value() ? DataProviderError::Internal : result.error().code;
+  };
+
+  EXPECT_EQ(error_of("percent", 4294967297), DataProviderError::InvalidValue);
+  EXPECT_EQ(error_of("percent", 50), DataProviderError::TransportError);
+  EXPECT_EQ(error_of("counter", 4294967297), DataProviderError::TransportError);
+  // Past int64_t there is no value to carry it in.
+  EXPECT_EQ(error_of("counter", std::numeric_limits<uint64_t>::max()), DataProviderError::InvalidValue);
+  EXPECT_EQ(error_of("counter", 1e300), DataProviderError::InvalidValue);
+  EXPECT_EQ(error_of("counter", 5.5), DataProviderError::InvalidValue);
+  EXPECT_EQ(error_of("counter", 5.0), DataProviderError::TransportError);
+}
+
 TEST_F(OpcuaPluginTest, WriteDataMissingValue) {
   nlohmann::json body = {{"not_value", 42}};
   auto result = plugin_.write_data("tank", "level", body);
