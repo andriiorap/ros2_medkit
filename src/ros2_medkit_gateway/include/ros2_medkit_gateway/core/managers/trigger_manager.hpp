@@ -88,6 +88,8 @@ struct TriggerConfig {
 /// keeps each trigger's event log for its SSE streams, and manages entity hierarchy
 /// matching and persistence via TriggerStore.
 class TriggerManager {
+  struct TriggerState;
+
  public:
   /// Construct the trigger manager.
   ///
@@ -167,8 +169,15 @@ class TriggerManager {
     uint64_t delivered;
   };
 
+  /// A trigger held by an open stream. It keeps the event log readable after
+  /// the trigger is removed: a one-shot trigger is removed as it fires, and
+  /// its stream still has that event to send.
+  using StreamHandle = std::shared_ptr<TriggerState>;
+
   /// Where a new stream starts reading.
   struct StreamStart {
+    /// The trigger the stream reads. Never null.
+    StreamHandle trigger;
     /// The stream reads after this id. read_stream_events reports the events
     /// after it that the log dropped as `lost`.
     uint64_t cursor;
@@ -188,16 +197,16 @@ class TriggerManager {
 
   /// Block until the trigger has an event after `cursor`, it stops being
   /// active, or the manager shuts down (true), or until timeout (false).
-  bool wait_for_stream_event(const std::string & trigger_id, uint64_t cursor, std::chrono::milliseconds timeout);
+  bool wait_for_stream_event(const StreamHandle & trigger, uint64_t cursor, std::chrono::milliseconds timeout);
 
-  /// Events after `cursor`. nullopt if the trigger does not exist.
-  std::optional<StreamRead> read_stream_events(const std::string & trigger_id, uint64_t cursor);
+  /// Events after `cursor`, also after the trigger was removed.
+  static StreamRead read_stream_events(const StreamHandle & trigger, uint64_t cursor);
 
   /// See StreamCursorRange. nullopt if the trigger does not exist.
   std::optional<StreamCursorRange> stream_cursor_range(const std::string & trigger_id);
 
   /// A stream sent the events up to `id` (see StreamCursorRange::delivered).
-  void mark_delivered(const std::string & trigger_id, uint64_t id);
+  static void mark_delivered(const StreamHandle & trigger, uint64_t id);
 
   /// The newest event's stream id (StreamCursorRange::newest). Ids start at a
   /// random point for each trigger in each run (see draw_first_stream_id), so
@@ -371,6 +380,8 @@ class TriggerManager {
 
   /// The trigger's state, or nullptr if it does not exist. Takes triggers_mutex_.
   std::shared_ptr<TriggerState> find_state(const std::string & trigger_id) const;
+
+  static StreamCursorRange cursor_range(TriggerState & state);
 
   /// Generate the next trigger ID.
   std::string generate_id();

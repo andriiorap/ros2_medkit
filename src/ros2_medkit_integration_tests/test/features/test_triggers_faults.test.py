@@ -120,16 +120,20 @@ class TestTriggersFaults(GatewayTestCase):
         return f'{self.BASE_URL}{trig["event_source"].removeprefix(API_BASE_PATH)}'
 
     def _create_fault_trigger(self, entity_type='apps', entity_id='lidar_sensor',
-                              *, multishot=True, lifetime=None):
-        """Create a trigger on faults collection for the given entity."""
+                              *, multishot=True, lifetime=None, path=None, condition=None):
+        """Create a trigger on faults collection for the given entity.
+
+        ``multishot=None`` leaves the field out, so the gateway's default applies.
+        """
         resource = f'/api/v1/{entity_type}/{entity_id}/faults'
         body = {
             'resource': resource,
-            'trigger_condition': {
-                'condition_type': 'OnChange',
-            },
-            'multishot': multishot,
+            'trigger_condition': condition or {'condition_type': 'OnChange'},
         }
+        if multishot is not None:
+            body['multishot'] = multishot
+        if path is not None:
+            body['path'] = path
         if lifetime is not None:
             body['lifetime'] = lifetime
         r = requests.post(
@@ -285,6 +289,39 @@ class TestTriggersFaults(GatewayTestCase):
         self.assertEqual(state['headers']['status'], 200, state['headers'])
         self.assertEqual(state['headers']['content_type'], 'text/event-stream')
         self.assertEqual(state['headers']['cache_control'], 'no-cache')
+
+    # @verifies REQ_INTEROP_097
+    def test_12_one_shot_trigger_delivers_its_event_then_closes(self):
+        """An open stream gets the event of a one-shot trigger, then ends.
+
+        The condition matches one fault code, so the faults the lidar node
+        reports by itself do not fire the trigger before the stream is open.
+        """
+        code = 'TRIGGER_ONE_SHOT_PROBE'
+        trig = self._create_fault_trigger(
+            multishot=None, lifetime=120, path='/fault_code',
+            condition={'condition_type': 'OnChangeTo', 'target_value': code})
+        self.addCleanup(self._delete_trigger, trig['id'])
+        self.assertFalse(trig['multishot'])
+
+        state, stop, thread = self._open_stream(self._events_url(trig))
+        self.addCleanup(stop.set)
+        wait_until(lambda: state['headers'] is not None or state['error'] is not None,
+                   timeout=FAULT_TIMEOUT, interval=0.2, scale=False)
+        self.assertIsNone(state['error'], f'event stream failed: {state["error"]}')
+        self.assertIsNotNone(state['headers'], 'event stream never answered')
+        self.assertEqual(state['headers']['status'], 200, state['headers'])
+
+        def stream_ended():
+            self._report(code)
+            return not thread.is_alive()
+
+        ended = wait_until(stream_ended, timeout=FAULT_TIMEOUT, interval=0.5, scale=False)
+
+        received = [e.get('payload', {}).get('fault_code') for e in list(state['events'])]
+        self.assertTrue(ended, f'the stream did not end; received {received}')
+        self.assertIsNone(state['error'], f'event stream failed: {state["error"]}')
+        self.assertEqual(received, [code])
 
     # ------------------------------------------------------------------
     # Component-scoped fault trigger
