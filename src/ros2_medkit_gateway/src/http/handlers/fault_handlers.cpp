@@ -36,6 +36,7 @@
 #include "ros2_medkit_gateway/core/http/error_codes.hpp"
 #include "ros2_medkit_gateway/core/http/fan_out_helpers.hpp"
 #include "ros2_medkit_gateway/core/http/http_utils.hpp"
+#include "ros2_medkit_gateway/core/http/json_text.hpp"
 #include "ros2_medkit_gateway/core/managers/fault_manager.hpp"
 #include "ros2_medkit_gateway/core/managers/lock_manager.hpp"
 #include "ros2_medkit_gateway/core/models/thread_safe_entity_cache.hpp"
@@ -475,7 +476,7 @@ json FaultHandlers::merge_entity_freeze_frames(json env_data, const std::vector<
     snap["type"] = "freeze_frame";
     snap["snapshot_type"] = "freeze_frame";
     snap["name"] = frame.entity_id;
-    snap["data"] = frame.values.dump();
+    snap["data"] = http::to_json_text(frame.values);
     snap["topic"] = "";  // entity data values, not a ROS topic
     snap["message_type"] = "";
     snap["captured_at_ns"] = frame.captured_at_ns;

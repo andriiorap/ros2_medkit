@@ -30,6 +30,7 @@
 #include "ros2_medkit_gateway/core/faults/freeze_frame_source.hpp"
 #include "ros2_medkit_gateway/core/http/error_codes.hpp"
 #include "ros2_medkit_gateway/core/http/http_utils.hpp"
+#include "ros2_medkit_gateway/core/http/json_text.hpp"
 #include "ros2_medkit_gateway/core/models/entity_types.hpp"
 #include "ros2_medkit_gateway/core/models/thread_safe_entity_cache.hpp"
 #include "ros2_medkit_gateway/core/plugins/plugin_manager.hpp"
@@ -550,11 +551,10 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
       opening_frame = "id: " + std::to_string(cursor) + "\n\n";
     } else if (start->unknown_id) {
       opening_frame = "data: " +
-                      TriggerManager::events_lost_frame(
+                      http::to_json_text(TriggerManager::events_lost_frame(
                           "Events may have been lost: Last-Event-ID '" + *header +
                           "' is not an event of this trigger in this gateway run (the gateway restarted, or the "
-                          "trigger was created again). Re-read the resource for its current value.")
-                          .dump() +
+                          "trigger was created again). Re-read the resource for its current value.")) +
                       "\n\n";
     }
   }
@@ -625,19 +625,19 @@ http::Result<http::SseStream> TriggerHandlers::sse_trigger_events(const http::Ty
     // Events the log dropped before this stream read them. No id: a lost
     // frame does not move the client's cursor.
     if (read->lost > 0) {
-      const std::string frame =
-          "data: " +
-          TriggerManager::events_lost_frame(std::to_string(read->lost) + " event(s) lost: more fired than the " +
-                                            std::to_string(TriggerManager::kMaxPendingEventsPerTrigger) +
-                                            " the trigger's log holds before the client read them.")
-              .dump() +
-          "\n\n";
+      const std::string frame = "data: " +
+                                http::to_json_text(TriggerManager::events_lost_frame(
+                                    std::to_string(read->lost) + " event(s) lost: more fired than the " +
+                                    std::to_string(TriggerManager::kMaxPendingEventsPerTrigger) +
+                                    " the trigger's log holds before the client read them.")) +
+                                "\n\n";
       if (!sink.write(frame.data(), frame.size())) {
         return false;
       }
     }
     for (const auto & event : read->events) {
-      std::string frame = "id: " + std::to_string(event.id) + "\n" + "data: " + event.frame.dump() + "\n\n";
+      std::string frame =
+          "id: " + std::to_string(event.id) + "\n" + "data: " + http::to_json_text(event.frame) + "\n\n";
       if (!sink.write(frame.c_str(), frame.size())) {
         return false;
       }

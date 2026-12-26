@@ -966,6 +966,25 @@ TEST_F(SSEFaultHandlerTest, StreamSanitizesNewlinesInEventType) {
   release_stream(res);
 }
 
+TEST_F(SSEFaultHandlerTest, StreamReplacesBytesThatAreNotUtf8) {
+  auto event = make_fault_event("fault\xB0", "FAULT_LATIN1", 300);
+  event.fault.description = "temp 90\xB0";
+  enqueue_event(event);
+
+  auto req = make_stream_request("127.0.0.1");
+  httplib::Response res;
+  handler_->handle_stream(req, res);
+
+  const auto output = read_stream_once(res, 1);
+  EXPECT_NE(output.find("event: fault\xEF\xBF\xBD\n"), std::string::npos) << output;
+  const auto payload = parse_sse_payload(output);
+  EXPECT_EQ(payload["event_type"], "fault\xEF\xBF\xBD");
+  EXPECT_EQ(payload["fault"]["fault_code"], "FAULT_LATIN1");
+  EXPECT_EQ(payload["fault"]["description"], "temp 90\xEF\xBF\xBD");
+
+  release_stream(res);
+}
+
 TEST_F(SSEFaultHandlerTest, StreamSendsKeepaliveCommentAfterTimeout) {
   auto fast_tracker = std::make_shared<SSEClientTracker>(1);
   SSEFaultHandler fast_handler(*ctx_, fast_tracker, 10ms);

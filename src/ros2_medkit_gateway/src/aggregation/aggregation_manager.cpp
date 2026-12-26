@@ -37,6 +37,7 @@
 #include "ros2_medkit_gateway/core/entity_validation.hpp"
 #include "ros2_medkit_gateway/core/http/error_codes.hpp"
 #include "ros2_medkit_gateway/core/http/fan_out_helpers.hpp"
+#include "ros2_medkit_gateway/core/http/json_text.hpp"
 
 namespace ros2_medkit_gateway {
 
@@ -1079,7 +1080,7 @@ void AggregationManager::forward_request(const std::string & peer_name, const ht
     error_body["error_code"] = ERR_VENDOR_ERROR;
     error_body["vendor_code"] = "x-medkit-peer-unavailable";
     error_body["message"] = "Peer '" + peer_name + "' is not known to this gateway";
-    res.set_content(error_body.dump(), "application/json");
+    res.set_content(http::to_json_text(error_body), "application/json");
     return;
   }
 
@@ -1092,7 +1093,7 @@ void AggregationManager::forward_request(const std::string & peer_name, const ht
     nlohmann::json error_body;
     error_body["error_code"] = ERR_INVALID_REQUEST;
     error_body["message"] = "Forwarded request path must start with /api/v1/";
-    res.set_content(error_body.dump(), "application/json");
+    res.set_content(http::to_json_text(error_body), "application/json");
     return;
   }
 
@@ -1130,7 +1131,7 @@ void AggregationManager::forward_request(const std::string & peer_name, const ht
     error_body["error_code"] = ERR_VENDOR_ERROR;
     error_body["vendor_code"] = ERR_X_MEDKIT_PEER_LOOP;
     error_body["message"] = "Request for " + target_path + " " + why + "; the gateways aggregate each other";
-    res.set_content(error_body.dump(), "application/json");
+    res.set_content(http::to_json_text(error_body), "application/json");
     return;
   }
   visited.push_back(instance_id_);

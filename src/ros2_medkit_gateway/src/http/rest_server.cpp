@@ -30,6 +30,7 @@
 #include "ros2_medkit_gateway/core/fault_trigger_engine.hpp"
 #include "ros2_medkit_gateway/core/http/error_codes.hpp"
 #include "ros2_medkit_gateway/core/http/http_utils.hpp"
+#include "ros2_medkit_gateway/core/http/json_text.hpp"
 #include "ros2_medkit_gateway/core/http/parameter_error_classification.hpp"
 #include "ros2_medkit_gateway/core/http/request_audit.hpp"
 #include "ros2_medkit_gateway/core/http/sse_client_tracker.hpp"
@@ -93,7 +94,7 @@ class LoggerRequestAuditSink : public RequestAuditSink {
       record["auto_cleared_codes"] = entry.auto_cleared_codes;
     }
 
-    const auto line = record.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    const auto line = http::to_json_text(record);
     log::detail::emit(logger_, log::Level::kInfo, {__FILE__, __func__, __LINE__}, "%s", line.c_str());
     return true;
   }

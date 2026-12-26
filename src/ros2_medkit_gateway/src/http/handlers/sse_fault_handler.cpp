@@ -34,6 +34,7 @@
 #include "ros2_medkit_gateway/core/faults/fault_json.hpp"
 #include "ros2_medkit_gateway/core/http/error_codes.hpp"
 #include "ros2_medkit_gateway/core/http/http_utils.hpp"
+#include "ros2_medkit_gateway/core/http/json_text.hpp"
 #include "ros2_medkit_gateway/core/http/stream_ids.hpp"
 #include "ros2_medkit_gateway/core/models/error_info.hpp"
 #include "ros2_medkit_gateway/http/detail/primitives.hpp"
@@ -46,10 +47,11 @@ namespace fd = ros2_medkit::fault_detection;
 
 namespace {
 
+/// The event type as the `event:` line can carry it: no line break, valid UTF-8.
 std::string sanitize_sse_event_type(std::string event_type) {
   event_type.erase(std::remove(event_type.begin(), event_type.end(), '\r'), event_type.end());
   event_type.erase(std::remove(event_type.begin(), event_type.end(), '\n'), event_type.end());
-  return event_type;
+  return nlohmann::json::parse(http::to_json_text(event_type)).get<std::string>();
 }
 
 }  // namespace
@@ -370,7 +372,7 @@ void SSEFaultHandler::on_peer_event(const StreamEvent & event) {
     }
   }
   attribution["peer"] = event.peer_name;
-  queued.relayed_payload = payload.dump();
+  queued.relayed_payload = http::to_json_text(payload);
 
   enqueue(std::move(queued));
 }
@@ -786,7 +788,7 @@ std::string SSEFaultHandler::format_reset_frame(uint64_t resume_id, const std::s
   std::ostringstream sse;
   sse << "id: " << resume_id << "\n";
   sse << "event: " << kStreamResetEvent << "\n";
-  sse << "data: " << json_event.dump() << "\n\n";
+  sse << "data: " << http::to_json_text(json_event) << "\n\n";
   return sse.str();
 }
 
@@ -843,7 +845,7 @@ std::string SSEFaultHandler::format_sse_event(const QueuedEvent & queued) {
   std::ostringstream sse;
   sse << "id: " << queued.id << "\n";
   sse << "event: " << sanitized_event_type << "\n";
-  sse << "data: " << json_event.dump() << "\n\n";
+  sse << "data: " << http::to_json_text(json_event) << "\n\n";
 
   return sse.str();
 }

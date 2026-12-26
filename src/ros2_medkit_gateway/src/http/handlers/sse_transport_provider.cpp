@@ -22,6 +22,7 @@
 
 #include "ros2_medkit_gateway/core/http/error_codes.hpp"
 #include "ros2_medkit_gateway/core/http/http_utils.hpp"
+#include "ros2_medkit_gateway/core/http/json_text.hpp"
 #include "ros2_medkit_gateway/core/models/entity_types.hpp"
 #include "ros2_medkit_gateway/http/handlers/handler_context.hpp"
 
@@ -182,7 +183,7 @@ tl::expected<http::SseStream, ErrorInfo> SseTransportProvider::make_sse_stream(c
     }
 
     // Format SSE data frame
-    std::string sse_msg = "data: " + envelope.dump() + "\n\n";
+    std::string sse_msg = "data: " + http::to_json_text(envelope) + "\n\n";
     if (!sink.write(sse_msg.data(), sse_msg.size())) {
       return false;
     }
